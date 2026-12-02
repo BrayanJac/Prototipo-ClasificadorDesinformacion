@@ -6,7 +6,7 @@ PyYAML>=6.0
 numpy>=1.24
 
 # Procesamiento de video (rostros, regiones de alerta)
-opencv-python-headless>=4.8
+opencv-python>=4.8
 
 # Modelos forenses, ASR y audio
 torch>=2.1
