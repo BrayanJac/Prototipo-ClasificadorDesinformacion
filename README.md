@@ -66,12 +66,16 @@ prototipo/
 │       ├── ingest.py            # SHA-256 y metadatos
 │       └── preprocess.py        # Fotogramas + audio + caché
 ├── tests/
-└── data/
+└── data/               # local, NO se versiona
     ├── samples/
     ├── cache/
     ├── outputs/
     └── uploads/
 ```
+
+> `data/` puede contener videos y muestras sensibles. Por eso **toda la carpeta
+> está en `.gitignore`** y no se sube al repositorio. Cada persona la crea
+> localmente (Docker genera las subcarpetas al iniciar).
 
 `src/` se instala como paquetes de espacio de nombres (PEP 420): **no hay
 `__init__.py`**. Los imports son absolutos (`from core.schemas import ...`) y el
@@ -123,6 +127,11 @@ Build ligero para demos o CI (sin pesos ML):
 $env:INSTALL_EXTRAS = "ui,dev"
 docker compose build
 ```
+
+> `data/` es local y no se versiona: no hace falta crearla a mano. Docker monta
+> `./data:/app/data` y el `Dockerfile` prepara `samples/`, `cache/`, `outputs/`
+> y `uploads/` dentro de la imagen. Si la carpeta no existe en el host, Compose
+> la crea al levantar el servicio.
 
 Verificación del entorno:
 
@@ -362,9 +371,10 @@ deriva del nombre del archivo de forma determinista:
 | `synthetic_deepfake*` | `S_gen` y `S_man` altos -> R3 |
 | `noface_noaudio*` | Sin cobertura -> R0 |
 
-Los expedientes mock llevan `mock=true` y limitaciones explícitas. En
-`data/samples/` se incluyen cuatro clips sintéticos de 3 segundos para probar el
-flujo sin videos reales.
+Los expedientes mock llevan `mock=true` y limitaciones explícitas. Como `data/`
+no se versiona, las muestras se crean de forma local. Puedes generar un clip
+sintético con `ffmpeg` (dentro del contenedor) o copiar tus propios videos a
+`data/samples/` en el host.
 
 ---
 
@@ -447,8 +457,36 @@ temporales. Las pruebas marcadas `network` están excluidas por defecto.
 
 En GitHub Actions, `.github/workflows/ci.yml` valida Compose, construye la imagen
 ligera (`ui,dev`), ejecuta `pytest`, corre `doctor` y hace un análisis mock de
-humo. El flujo se dispara en `push` a `main`, en cualquier `pull_request` y de
-forma manual.
+humo. Como `data/` no se versiona, el video de humo se **genera en tiempo de
+ejecución** con `ffmpeg` dentro de la imagen.
+
+### 7.1 Ramas y promoción
+
+El flujo de trabajo es:
+
+```text
+feature/*  ->  dev  ->  test  ->  main
+hotfix/*   ------------------->  main
+```
+
+| Rama | Propósito | Checks obligatorios para fusionar |
+|---|---|---|
+| `dev` | Integración de trabajo diario | CI (build + pruebas) |
+| `test` | Validación previa a producción; solo acepta PRs desde `dev` | `Validate promotion path`, `Build container image`, `Build and test (Docker, CPU)` |
+| `main` | Versión estable; solo acepta PRs desde `test` o `hotfix/*` | `Validate promotion path`, `Build container image`, `Build and test (Docker, CPU)` |
+
+El job `Validate promotion path` rechaza cualquier PR que no respete esa ruta.
+Para que las reglas se apliquen de verdad, configura la protección de ramas en
+GitHub:
+
+1. `Settings → Branches → Add branch protection rule`.
+2. Aplica la regla a `test` y a `main`.
+3. Activa **Require a pull request before merging**.
+4. Activa **Require status checks to pass before merging** y selecciona:
+   `Validate promotion path`, `Build container image` y
+   `Build and test (Docker, CPU)`.
+5. Activa **Require branches to be up to date before merging**.
+6. Restringe force pushes y borrado de la rama.
 
 ---
 

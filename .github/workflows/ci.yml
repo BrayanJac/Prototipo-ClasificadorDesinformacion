@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [dev, test, main]
   pull_request:
+    branches: [dev, test, main]
   workflow_dispatch:
 
 permissions:
@@ -18,10 +19,99 @@ env:
   INSTALL_EXTRAS: ui,dev
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # Puerta de promocion entre ramas:
+  #   feature/* -> dev -> test -> main
+  #   hotfix/*  -> main
+  # Este check debe marcarse como obligatorio en la proteccion de ramas.
+  # ---------------------------------------------------------------------------
+  branch-policy:
+    name: Validate promotion path
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check branch promotion rules
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "Evento '${{ github.event_name }}': no se valida promocion (solo PRs)."
+            exit 0
+          fi
+
+          BASE="${{ github.base_ref }}"
+          HEAD="${{ github.head_ref }}"
+          echo "Pull request: ${HEAD} -> ${BASE}"
+
+          case "$BASE" in
+            dev)
+              # Cualquier rama de trabajo puede integrarse en dev.
+              echo "Integracion hacia dev permitida."
+              ;;
+            test)
+              if [ "$HEAD" != "dev" ]; then
+                echo "::error::Solo 'dev' puede promoverse a 'test' (recibido: '${HEAD}')."
+                exit 1
+              fi
+              echo "Promocion dev -> test permitida."
+              ;;
+            main)
+              if [ "$HEAD" != "test" ] && [[ ! "$HEAD" =~ ^hotfix/ ]]; then
+                echo "::error::Solo 'test' o 'hotfix/*' pueden promoverse a 'main' (recibido: '${HEAD}')."
+                exit 1
+              fi
+              echo "Promocion ${HEAD} -> main permitida."
+              ;;
+            *)
+              echo "::error::Rama base no permitida: '${BASE}'. Usa dev, test o main."
+              exit 1
+              ;;
+          esac
+
+  # ---------------------------------------------------------------------------
+  # Construccion de la imagen: demuestra que el contenedor se puede crear.
+  # ---------------------------------------------------------------------------
+  image-build:
+    name: Build container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: branch-policy
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}
+          build-args: |
+            INSTALL_EXTRAS=${{ env.INSTALL_EXTRAS }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify image
+        run: |
+          docker image inspect "$IMAGE" > /dev/null
+          docker run --rm "$IMAGE" --version
+
+  # ---------------------------------------------------------------------------
+  # Pruebas funcionales dentro del contenedor (sin depender del host).
+  # La muestra de humo se genera en tiempo de ejecucion porque data/ no se
+  # versiona (puede contener informacion sensible).
+  # ---------------------------------------------------------------------------
   docker-tests:
     name: Build and test (Docker, CPU)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    needs: branch-policy
 
     steps:
       - name: Checkout
@@ -52,10 +142,20 @@ jobs:
       - name: Verify environment
         run: docker run --rm "$IMAGE" doctor
 
-      - name: Smoke test analysis
+      - name: Smoke test analysis (generated video)
         run: |
-          docker run --rm \
-            -v "$PWD/data:/app/data" \
-            "$IMAGE" \
-            analyze /app/data/samples/synthetic_deepfake.mp4 \
+          docker run --rm --entrypoint bash "$IMAGE" -c '
+            set -euo pipefail
+            export DATA_DIR=/tmp/data \
+                   CACHE_DIR=/tmp/data/cache \
+                   OUTPUT_DIR=/tmp/data/outputs \
+                   UPLOADS_DIR=/tmp/data/uploads
+            mkdir -p "$DATA_DIR/samples"
+            ffmpeg -hide_banner -loglevel error -y \
+              -f lavfi -i testsrc=duration=2:size=320x240:rate=10 \
+              -f lavfi -i sine=frequency=440:duration=2 \
+              -shortest -c:v mpeg4 -pix_fmt yuv420p \
+              "$DATA_DIR/samples/synthetic_deepfake.mp4"
+            disinfo analyze "$DATA_DIR/samples/synthetic_deepfake.mp4" \
               --mock --mode both --no-export
+          '
