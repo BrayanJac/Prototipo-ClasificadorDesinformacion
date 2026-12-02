@@ -29,6 +29,7 @@ data/uploads/*
 !data/uploads/.gitkeep
 data/samples/*
 !data/samples/.gitkeep
+!data/samples/*.mp4
 models/
 *.pt
 *.pth
