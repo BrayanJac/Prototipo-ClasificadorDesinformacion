@@ -1,0 +1,84 @@
+# =============================================================================
+# Docker Compose del prototipo.
+#
+# Preparacion:
+#   copy .env.example .env        (PowerShell)
+#   cp .env.example .env          (bash)
+#
+# CLI:
+#   docker compose run --rm cli doctor
+#   docker compose run --rm cli analyze /app/data/samples/video.mp4 --mode both
+#   docker compose run --rm cli batch /app/data/samples --recursive
+#
+# Interfaz:
+#   docker compose up ui
+#   http://localhost:8501
+#
+# CPU por defecto: funciona en cualquier host. Para GPU usa el override:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm cli doctor
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up ui
+# Requiere NVIDIA Container Toolkit y Docker Compose >= 2.30.
+#
+# Para builds ligeros (sin pesos ML) define INSTALL_EXTRAS:
+#   $env:INSTALL_EXTRAS="ui,dev"; docker compose build
+# =============================================================================
+services:
+  cli:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_EXTRAS: ${INSTALL_EXTRAS:-all}
+    image: disinfo-classifier:latest
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    shm_size: "2gb"
+    stdin_open: true
+    tty: true
+    command: ["doctor"]
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_EXTRAS: ${INSTALL_EXTRAS:-all}
+    image: disinfo-classifier:latest
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    shm_size: "2gb"
+    ports:
+      - "8501:8501"
+    command:
+      [
+        "ui",
+        "--address",
+        "0.0.0.0",
+        "--port",
+        "8501",
+        "--headless"
+      ]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  # Ejecuta la suite dentro de la imagen (sin depender del host).
+  #   docker compose run --rm test
+  #   docker compose run --rm test -m "not network"
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_EXTRAS: ${INSTALL_EXTRAS:-all}
+    image: disinfo-classifier:latest
+    entrypoint: ["python"]
+    command: ["-m", "pytest", "-q"]
+    shm_size: "1gb"
