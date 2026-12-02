@@ -1,8 +1,7 @@
-"""Contraste externo: Google Fact Check Tools API y Wikipedia.
+"""Contraste externo: Google Fact Check Tools API.
 
 Reglas de honestidad:
 - ``not_found`` NO implica que la afirmacion sea verdadera.
-- Wikipedia se usa como apoyo documental, no como veredicto.
 - Los errores de red se reportan y no se convierten en evidencia negativa.
 """
 
@@ -23,7 +22,6 @@ from core.schemas import (
     ExternalFactStatus,
     FactCheckHit,
     TextEvidence,
-    WikipediaHit,
 )
 from pipeline.cache import CacheStore
 
@@ -115,13 +113,13 @@ def _google_factcheck(
         {
             "query": query[:400],
             "key": api_key,
-            "languageCode": settings.wikipedia_lang,
+            "languageCode": "es",
             "pageSize": 10,
         }
     )
     url = f"https://factchecktools.googleapis.com/v1alpha1/claims:search?{params}"
     try:
-        data = _http_json(url, settings.external_timeout_seconds, settings.wikipedia_user_agent)
+        data = _http_json(url, settings.external_timeout_seconds, "TesisFirstDraftBot/1.0")
     except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
         return [], f"Google Fact Check fallo ({type(exc).__name__}: {exc})."
 
@@ -159,76 +157,6 @@ def _google_factcheck(
     return hits[:20], None
 
 
-def _wikipedia_search(
-    query: str,
-    settings: Any,
-) -> tuple[list[WikipediaHit], str | None]:
-    lang = settings.wikipedia_lang
-    params = urllib.parse.urlencode(
-        {
-            "action": "query",
-            "list": "search",
-            "srsearch": query[:300],
-            "srlimit": 3,
-            "format": "json",
-            "utf8": 1,
-        }
-    )
-    url = f"https://{lang}.wikipedia.org/w/api.php?{params}"
-    try:
-        data = _http_json(url, settings.external_timeout_seconds, settings.wikipedia_user_agent)
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
-        return [], f"Wikipedia fallo ({type(exc).__name__}: {exc})."
-
-    search_results = ((data.get("query") or {}).get("search") or [])[:3]
-    hits: list[WikipediaHit] = []
-    for result in search_results:
-        if not isinstance(result, dict):
-            continue
-        title = str(result.get("title") or "").strip()
-        if not title:
-            continue
-        snippet = html.unescape(_TAG_RE.sub("", str(result.get("snippet") or ""))).strip()
-        hits.append(
-            WikipediaHit(
-                title=title,
-                url=f"https://{lang}.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'), safe='')}",
-                snippet=snippet[:500] or None,
-                query=query,
-            )
-        )
-    if hits:
-        extract = _wikipedia_extract(hits[0].title, settings)
-        if extract:
-            hits[0].snippet = extract[:700]
-    return hits, None
-
-
-def _wikipedia_extract(title: str, settings: Any) -> str | None:
-    params = urllib.parse.urlencode(
-        {
-            "action": "query",
-            "prop": "extracts",
-            "exintro": 1,
-            "explaintext": 1,
-            "redirects": 1,
-            "titles": title,
-            "format": "json",
-            "utf8": 1,
-        }
-    )
-    url = f"https://{settings.wikipedia_lang}.wikipedia.org/w/api.php?{params}"
-    try:
-        data = _http_json(url, settings.external_timeout_seconds, settings.wikipedia_user_agent)
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-        return None
-    pages = ((data.get("query") or {}).get("pages") or {})
-    for page in pages.values():
-        if isinstance(page, dict) and page.get("extract"):
-            return str(page["extract"]).strip()
-    return None
-
-
 def _aggregate_status(hits: list[FactCheckHit], errors: list[str], attempted: int) -> ExternalFactStatus:
     ratings = [_classify_rating(hit.rating) for hit in hits if hit.rating]
     if "false" in ratings and "true" in ratings:
@@ -252,17 +180,8 @@ def lookup_external_evidence(
     *,
     cache: CacheStore | None = None,
 ) -> ExternalEvidence:
-    """Consulta Google Fact Check y Wikipedia para hasta N afirmaciones."""
+    """Consulta Google Fact Check para hasta N afirmaciones."""
 
-    if settings.use_mock_models:
-        return ExternalEvidence(
-            status=ExternalFactStatus.DISABLED,
-            disabled=True,
-            notes=[
-                "MODO MOCK: no se realizan llamadas externas. "
-                "Los resultados externos no estan disponibles."
-            ],
-        )
     if not settings.enable_external_factcheck:
         return ExternalEvidence(
             status=ExternalFactStatus.DISABLED,
@@ -295,7 +214,7 @@ def lookup_external_evidence(
     store = cache or CacheStore.from_settings(settings)
     cache_key = store.key(
         "external-v1",
-        settings.wikipedia_lang,
+        "es",
         settings.llm_model,
         queries,
     )
@@ -309,14 +228,12 @@ def lookup_external_evidence(
             pass
 
     hits: list[FactCheckHit] = []
-    wikipedia_hits: list[WikipediaHit] = []
     errors: list[str] = []
     attempted = 0
     google_key_present = bool(settings.google_api_key)
     if not google_key_present:
         errors_note = (
-            "GOOGLE_FACTCHECK_API_KEY vacia: se omite Google Fact Check y se "
-            "consulta solo Wikipedia."
+            "GOOGLE_FACTCHECK_API_KEY vacia: se omite Google Fact Check."
         )
     else:
         errors_note = ""
@@ -328,11 +245,6 @@ def lookup_external_evidence(
             hits.extend(google_hits)
             if google_error:
                 errors.append(google_error)
-        attempted += 1
-        wiki_hits, wiki_error = _wikipedia_search(query, settings)
-        wikipedia_hits.extend(wiki_hits)
-        if wiki_error:
-            errors.append(wiki_error)
 
     # Evita duplicados exactos de URL/titulo.
     unique_hits: list[FactCheckHit] = []
@@ -344,16 +256,6 @@ def lookup_external_evidence(
         seen_urls.add(marker)
         unique_hits.append(hit)
     hits = unique_hits[:20]
-
-    unique_wiki: list[WikipediaHit] = []
-    seen_titles: set[str] = set()
-    for hit in wikipedia_hits:
-        marker = f"{hit.title}:{hit.query}"
-        if marker in seen_titles:
-            continue
-        seen_titles.add(marker)
-        unique_wiki.append(hit)
-    wikipedia_hits = unique_wiki[:12]
 
     status = _aggregate_status(hits, errors, attempted)
     notes: list[str] = []
@@ -374,17 +276,12 @@ def lookup_external_evidence(
             "Las coincidencias de verificacion positiva son apoyo documental, "
             "no una validacion automatica del video completo."
         )
-    if wikipedia_hits and not hits:
-        notes.append(
-            "Wikipedia aporta contexto documental; no emite un veredicto de falsedad."
-        )
     if errors:
         notes.append("Errores parciales: " + " | ".join(errors[:4]))
 
     evidence = ExternalEvidence(
         status=status,
         fact_check_hits=hits,
-        wikipedia_hits=wikipedia_hits,
         queries=queries,
         checked_claims=len(selected),
         disabled=False,

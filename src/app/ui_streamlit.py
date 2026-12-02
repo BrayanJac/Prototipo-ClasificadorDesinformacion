@@ -67,8 +67,6 @@ def _render_summary(dossier: Dossier) -> None:
         st.markdown("**Compatibilidad taxonómica**")
         for note in dossier.compatibility_notes:
             st.markdown(f"- {note}")
-    if dossier.mock:
-        st.error("Expediente MOCK: los valores son simulados, no evidencia forense.")
     with st.expander("Advertencias y limitaciones"):
         for warning in dossier.warnings:
             st.markdown(f"- {warning}")
@@ -96,7 +94,7 @@ def _render_evidence(dossier: Dossier) -> None:
                         str(vision.scene_is_static_generated),
                         "posible imagen generada",
                     ],
-                    ["backend", vision.backend.value, "modelo/mock/heurística"],
+                    ["backend", vision.backend.value, "modelo/heurística"],
                     ["fotogramas", vision.frames_analyzed, "analizados"],
                 ],
                 ["Señal", "Valor", "Interpretación"],
@@ -131,7 +129,7 @@ def _render_evidence(dossier: Dossier) -> None:
                     ["lip_sync_score", _fmt(audio.lip_sync_score), "sincronía labial"],
                     ["audio_quality", _fmt(audio.audio_quality), "calidad analizable"],
                     ["habla detectada", str(audio.speech_detected), "VAD"],
-                    ["backend", audio.backend.value, "modelo/mock/heurística"],
+                    ["backend", audio.backend.value, "modelo/heurística"],
                     ["lip_sync backend", audio.lip_sync_backend or "n/d", "método"],
                 ],
                 ["Señal", "Valor", "Interpretación"],
@@ -212,22 +210,6 @@ def _render_evidence(dossier: Dossier) -> None:
                         for hit in external.fact_check_hits
                     ],
                     ["Afirmación", "Calificación", "Publicador", "Fecha", "URL"],
-                )
-            )
-        if external.wikipedia_hits:
-            st.markdown("**Wikipedia (apoyo documental)**")
-            st.table(
-                _row_table(
-                    [
-                        [
-                            hit.title,
-                            hit.query or "",
-                            (hit.snippet or "")[:220],
-                            hit.url or "n/d",
-                        ]
-                        for hit in external.wikipedia_hits
-                    ],
-                    ["Título", "Consulta", "Extracto", "URL"],
                 )
             )
         for note in external.notes:
@@ -315,11 +297,6 @@ def _threshold_controls(base: Settings) -> dict[str, Any]:
 
 def _execution_controls(base: Settings) -> dict[str, Any]:
     st.sidebar.header("Ejecución")
-    use_mock = st.sidebar.toggle(
-        "USE_MOCK_MODELS (sin descargar pesos)",
-        value=bool(base.use_mock_models),
-        help="Los expedientes mock se marcan y fuerzan revisión humana.",
-    )
     device = st.sidebar.selectbox(
         "DEVICE",
         options=["auto", "cuda", "mps", "cpu"],
@@ -328,7 +305,7 @@ def _execution_controls(base: Settings) -> dict[str, Any]:
     external = st.sidebar.toggle(
         "Verificación externa",
         value=bool(base.enable_external_factcheck),
-        help="Google Fact Check y Wikipedia (requiere red y, opcionalmente, API key).",
+        help="Google Fact Check (requiere red y, opcionalmente, API key).",
     )
     with st.sidebar.expander("Preprocesamiento y modelos"):
         sample_fps = st.slider("SAMPLE_FPS", 0.25, 5.0, float(base.sample_fps), 0.25)
@@ -338,7 +315,6 @@ def _execution_controls(base: Settings) -> dict[str, Any]:
         whisper_model = st.text_input("WHISPER_MODEL", value=base.whisper_model)
         llm_model = st.text_input("LLM_MODEL", value=base.llm_model)
     return {
-        "use_mock_models": use_mock,
         "device": device,
         "enable_external_factcheck": external,
         "sample_fps": sample_fps,
@@ -511,7 +487,6 @@ def main() -> None:
                     "models": settings.models(),
                     "device": settings.device,
                     "resolved_device": settings.resolved_device,
-                    "mock": settings.use_mock_models,
                     "fingerprint": settings.config_fingerprint(),
                     "outputs": {mode.value: str(path.parent) for mode, path in outputs_by_mode.items()},
                 }

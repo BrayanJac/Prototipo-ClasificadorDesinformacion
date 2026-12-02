@@ -76,8 +76,6 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         settings = get_settings()
 
     overrides: dict[str, Any] = _threshold_overrides(args)
-    if getattr(args, "mock", None) is not None:
-        overrides["use_mock_models"] = bool(args.mock)
     if getattr(args, "device", None) is not None:
         overrides["device"] = args.device
     if getattr(args, "output", None) is not None:
@@ -116,8 +114,6 @@ def _print_dossier(dossier: Dossier) -> None:
     print(f"    Confianza   : {dossier.confidence:.3f} ({dossier.confidence_level.value})")
     print(f"    Revision    : {'si' if dossier.requires_human_review else 'no'}")
     print(f"    Externo     : {dossier.external_fact_status.value}")
-    if dossier.mock:
-        print("    ADVERTENCIA : expediente mock (datos simulados)")
 
 
 def _print_analysis(dossiers: list[Dossier], outputs: dict[str, Path]) -> None:
@@ -399,20 +395,11 @@ def _collect_checks(settings: Settings, *, network: bool) -> list[EnvironmentChe
     )
     checks.append(
         EnvironmentCheck(
-            name="mock",
-            status="warning" if settings.use_mock_models else "ok",
-            detail="USE_MOCK_MODELS=true: resultados simulados" if settings.use_mock_models else "modelos reales habilitados",
-            required=False,
-        )
-    )
-    checks.append(
-        EnvironmentCheck(
             name="factcheck",
             status="ok" if settings.enable_external_factcheck else "warning",
             detail=(
                 f"Google key={'configurada' if settings.google_api_key else 'no configurada'}; "
-                f"Wikipedia={settings.wikipedia_lang}; estado="
-                f"{'habilitado' if settings.enable_external_factcheck else 'deshabilitado'}"
+                f"estado={'habilitado' if settings.enable_external_factcheck else 'deshabilitado'}"
             ),
             required=False,
         )
@@ -425,17 +412,6 @@ def _collect_checks(settings: Settings, *, network: bool) -> list[EnvironmentChe
                 name="ollama",
                 status="ok" if ollama_ok else "warning",
                 detail=f"{settings.ollama_base_url}: {ollama_detail}",
-                required=False,
-            )
-        )
-        wiki_ok, wiki_detail = _http_check(
-            f"https://{settings.wikipedia_lang}.wikipedia.org/w/api.php?action=query&meta=siteinfo&format=json"
-        )
-        checks.append(
-            EnvironmentCheck(
-                name="wikipedia",
-                status="ok" if wiki_ok else "warning",
-                detail=f"{settings.wikipedia_lang}.wikipedia.org: {wiki_detail}",
                 required=False,
             )
         )
@@ -551,12 +527,6 @@ def cmd_ui(args: argparse.Namespace) -> int:
 def _add_common(parser: argparse.ArgumentParser, *, paths: bool = True) -> None:
     parser.add_argument("--env-file", help="Archivo .env alternativo")
     parser.add_argument(
-        "--mock",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Activa/desactiva USE_MOCK_MODELS para esta ejecucion",
-    )
-    parser.add_argument(
         "--device",
         choices=["auto", "cuda", "mps", "cpu"],
         default=None,
@@ -629,7 +599,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = subparsers.add_parser("doctor", help="Verifica Python, dependencias, GPU, ffmpeg y rutas")
     doctor.add_argument("--json", action="store_true", help="Salida JSON")
     doctor.add_argument(
-        "--network", action="store_true", help="Comprueba Ollama y Wikipedia"
+        "--network", action="store_true", help="Comprueba Ollama"
     )
     _add_common(doctor, paths=True)
     doctor.set_defaults(handler=cmd_doctor)

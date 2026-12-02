@@ -27,7 +27,7 @@ sintética pura (por ejemplo, un registro `synthetic` no puede ser
 
 ```text
 prototipo/
-├── pyproject.toml
+├── requirements.txt
 ├── .env.example
 ├── .gitignore
 ├── .dockerignore
@@ -41,10 +41,9 @@ prototipo/
 │   ├── agents/
 │   │   ├── audio_av_agent.py    # S_aud, lip sync, calidad, anomalías
 │   │   ├── base.py
-│   │   ├── fact_lookup.py       # Google Fact Check + Wikipedia
-│   │   ├── mock_utils.py
+│   │   ├── fact_lookup.py       # Google Fact Check
 │   │   ├── orchestrator.py      # Supervisión y fusión
-│   │   ├── text_pln_agent.py    # Whisper + Qwen/PLN
+│   │   ├── text_pln_agent.py    # Whisper + PLN heurístico
 │   │   └── vision_agent.py      # S_man, S_gen, face_coverage, XAI
 │   ├── app/
 │   │   ├── cli.py
@@ -88,7 +87,7 @@ video
   -> ingesta (SHA-256, metadatos)
   -> preproceso (fotogramas muestreados, audio WAV, caché por hash)
   -> agentes en paralelo (visión, audio/AV, texto/PLN)
-  -> contraste externo (Google Fact Check, Wikipedia)
+  -> contraste externo (Google Fact Check)
   -> reglas R0-R7 (solo To-Be)
   -> taxonomía First Draft (As-Is directa / To-Be con restricciones)
   -> expediente JSON + Markdown + HTML
@@ -142,7 +141,7 @@ docker compose run --rm cli config
 ```
 
 `doctor` revisa Python, dependencias, `ffmpeg`/`ffprobe`, GPU, permisos de
-escritura en `/app/data`, modo mock, verificación externa y, opcionalmente, red.
+escritura en `/app/data`, verificación externa y, opcionalmente, red.
 Devuelve código de salida `1` si falta un requisito marcado como obligatorio.
 
 ---
@@ -161,104 +160,81 @@ La precedencia es:
 
 ### 3.1 Umbrales y lógica
 
-| Variable | Default | Uso |
-|---|---:|---|
-| `TAU_MEDIO` | `0.45` | Límite inferior de zona gris |
-| `TAU_ALTO` | `0.75` | Umbral de señal fuerte |
-| `MIN_FACE_COVERAGE` | `0.25` | Cobertura facial mínima |
-| `MIN_AUDIO_QUALITY` | `0.30` | Calidad mínima de audio |
-| `LIP_SYNC_THRESHOLD` | `0.50` | Desincronización labial |
-| `CONFIDENCE_LOW_THRESHOLD` | `0.55` | Confianza baja -> revisión |
-| `CONFIDENCE_HIGH_THRESHOLD` | `0.75` | Confianza alta |
+|| Variable | Default | Uso |
+||---|---:|---|
+|| `TAU_MEDIO` | `0.45` | Límite inferior de zona gris |
+|| `TAU_ALTO` | `0.75` | Umbral de señal fuerte |
+|| `MIN_FACE_COVERAGE` | `0.25` | Cobertura facial mínima |
+|| `MIN_AUDIO_QUALITY` | `0.30` | Calidad mínima de audio |
+|| `LIP_SYNC_THRESHOLD` | `0.50` | Desincronización labial |
+|| `CONFIDENCE_LOW_THRESHOLD` | `0.55` | Confianza baja -> revisión |
+|| `CONFIDENCE_HIGH_THRESHOLD` | `0.75` | Confianza alta |
 
 `TAU_MEDIO < TAU_ALTO` y `CONFIDENCE_LOW_THRESHOLD <= CONFIDENCE_HIGH_THRESHOLD`
 se validan al cargar la configuración.
 
-### 3.2 Hardware y modelos
+### 3.2 Hardware y preprocesamiento
 
-| Variable | Default | Notas |
-|---|---|---|
-| `DEVICE` | `auto` | `auto` detecta CUDA/MPS y cae a CPU |
-| `USE_MOCK_MODELS` | `false` | `true` simula todo sin descargar pesos |
-| `WHISPER_MODEL` | `large-v3` | En GPU de 4 GB usa `small`/`medium` + `int8` |
-| `WHISPER_COMPUTE_TYPE` | `float16` | En CPU usa `int8` o `float32` |
-| `SAMPLE_FPS` | `1.5` | Muestreo de fotogramas |
-| `MAX_FRAMES` | `120` | Tope de fotogramas |
-| `AUDIO_SAMPLE_RATE` | `16000` | Audio mono para ASR/análisis |
-| `VISION_MANIP_MODEL` | vacío | Modelo HF de manipulación facial |
-| `VISION_GEN_MODEL` | vacío | Modelo HF de generación global |
-| `AUDIO_SYNTH_MODEL` | vacío | Modelo HF de voz sintética |
-| `ALLOW_HEURISTIC_FALLBACK` | `true` | Si un modelo falla, heurística declarada |
+|| Variable | Default | Notas |
+||---|---|---|
+|| `DEVICE` | `auto` | `auto` detecta CUDA/MPS y cae a CPU |
+|| `SAMPLE_FPS` | `1.5` | Muestreo de fotogramas |
+|| `MAX_FRAMES` | `120` | Tope de fotogramas |
+|| `AUDIO_SAMPLE_RATE` | `16000` | Audio mono para ASR/análisis |
+|| `ALLOW_HEURISTIC_FALLBACK` | `true` | Si un modelo falla, heurística declarada |
 
-Si no configuras modelos forenses, los agentes usan una línea base heurística
-marcada como `degraded`; no sustituye a un detector entrenado.
+Los modelos se descargan automáticamente usando el script `scripts/download_models.py`.
 
 ### 3.3 Rutas
 
-| Variable | Default |
-|---|---|
-| `DATA_DIR` | `./data` |
-| `CACHE_DIR` | `./data/cache` |
-| `OUTPUT_DIR` | `./data/outputs` |
-| `UPLOADS_DIR` | `./data/uploads` |
-| `THRESHOLDS_FILE` | `config/thresholds.yaml` |
+|| Variable | Default |
+||---|---|
+|| `DATA_DIR` | `./data` |
+|| `CACHE_DIR` | `./data/cache` |
+|| `OUTPUT_DIR` | `./data/outputs` |
+|| `UPLOADS_DIR` | `./data/uploads` |
+|| `MODELS_DIR` | `./models` |
+|| `THRESHOLDS_FILE` | `config/thresholds.yaml` |
+
+**Descarga de modelos:**
+
+Para descargar todos los modelos configurados al directorio `models/`:
+
+```bash
+# Después de instalar dependencias
+python scripts/download_models.py
+
+# O usando el comando instalado
+disinfo-download-models
+
+# Opciones disponibles
+python scripts/download_models.py --models-dir ./models --device cuda
+```
+
+Los modelos se guardan en:
+- `models/whisper/` - Modelos Faster-Whisper
+- `models/huggingface_cache/` - Modelos de HuggingFace (visión, audio)
+
+El script configura automáticamente las variables de entorno para que todas las librerías usen este directorio centralizado en lugar de `~/.cache/huggingface/`.
 
 Dentro del contenedor, `DATA_DIR=/app/data`. Las rutas relativas se resuelven
 contra la raíz del proyecto.
-
-### 3.4 LLM local
-
-| Variable | Default |
-|---|---|
-| `LLM_PROVIDER` | `ollama` (`ollama`, `openai_compatible`, `none`) |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` |
-| `LLM_MODEL` | `qwen2.5:7b` |
-| `MAX_CLAIMS` | `2` |
-
-Ollama corre en el host; desde el contenedor se llega con
-`host.docker.internal`:
-
-```env
-OLLAMA_BASE_URL=http://host.docker.internal:11434
-```
-
-```bash
-ollama serve
-ollama pull qwen2.5:7b
-```
-
-Si Ollama no responde, el agente de texto conserva la transcripción y aplica
-extracción heurística de afirmaciones, registrando la degradación.
-
-### 3.5 Verificación externa
-
-| Variable | Default |
-|---|---|
-| `ENABLE_EXTERNAL_FACTCHECK` | `true` |
-| `GOOGLE_FACTCHECK_API_KEY` | vacío |
-| `WIKIPEDIA_LANG` | `es` |
-| `WIKIPEDIA_USER_AGENT` | `TesisFirstDraftBot/1.0 (contacto@espe.edu.ec)` |
-
-- Google Fact Check Tools API se consulta solo si hay API key.
-- Wikipedia se usa como **apoyo documental**, no como veredicto.
-- `not_found` **no** significa que la afirmación sea verdadera.
-- En modo mock no se realizan llamadas externas (`status=disabled`).
 
 ---
 
 ## 4. Motor de reglas R0–R7
 
-| Regla | Condición resumida | Hibridación |
-|---|---|---|
-| `R0` | Sin rostro usable ni audio analizable, o fallo crítico | `inconclusive` |
-| `R1a` | `S_aud >= TAU_ALTO` sobre base real sin edición fuerte | `augmented` |
-| `R1b` | `S_aud >= TAU_ALTO` sin base real de cámara | `synthetic` |
-| `R2` | `S_gen >= TAU_ALTO` y `S_man < TAU_ALTO` | `synthetic` |
-| `R3` | `S_gen` y `S_man >= TAU_ALTO` | `synthetic` (+ `augmented` secundario) |
-| `R4` | `S_man >= TAU_ALTO`, `S_gen < TAU_MEDIO`, sin audio alto | `augmented` |
-| `R5` | Audio alto + edición visual/desincronización sobre base real | `augmented` |
-| `R6` | Las tres señales `< TAU_MEDIO` con cobertura suficiente | `organic` |
-| `R7` | Zona gris, contradicción o cobertura insuficiente | `inconclusive` |
+|| Regla | Condición resumida | Hibridación |
+||---|---|---|
+|| `R0` | Sin rostro usable ni audio analizable, o fallo crítico | `inconclusive` |
+|| `R1a` | `S_aud >= TAU_ALTO` sobre base real sin edición fuerte | `augmented` |
+|| `R1b` | `S_aud >= TAU_ALTO` sin base real de cámara | `synthetic` |
+|| `R2` | `S_gen >= TAU_ALTO` y `S_man < TAU_ALTO` | `synthetic` |
+|| `R3` | `S_gen` y `S_man >= TAU_ALTO` | `synthetic` (+ `augmented` secundario) |
+|| `R4` | `S_man >= TAU_ALTO`, `S_gen < TAU_MEDIO`, sin audio alto | `augmented` |
+|| `R5` | Audio alto + edición visual/desincronización sobre base real | `augmented` |
+|| `R6` | Las tres señales `< TAU_MEDIO` con cobertura suficiente | `organic` |
+|| `R7` | Zona gris, contradicción o cobertura insuficiente | `inconclusive` |
 
 El orden es `R0`, `R1a`, `R1b`, `R2`, `R3`, `R4`, `R5`, `R6`, `R7`. Cuando hay
 audio sintético y edición visual combinados, `R5` reporta la evidencia compuesta.
@@ -298,7 +274,6 @@ Opciones útiles:
 ```powershell
 docker compose run --rm cli analyze /app/data/samples/video.mp4 `
   --mode both `
-  --mock `
   --tau-medio 0.40 `
   --tau-alto 0.80 `
   --formats json,md,html `
@@ -306,7 +281,6 @@ docker compose run --rm cli analyze /app/data/samples/video.mp4 `
   --fail-on-review
 ```
 
-- `--mock` activa resultados simulados deterministas y fuerza revisión humana.
 - `--fail-on-review` devuelve código `3` si se requiere revisión.
 - `--print-json` imprime los expedientes JSON en stdout.
 - `--no-export` no escribe archivos.
@@ -323,7 +297,7 @@ data/outputs/<sha12>_<modo>_<nombre>.html
 
 ```powershell
 docker compose run --rm cli batch /app/data/samples --recursive --limit 20
-docker compose run --rm cli batch /app/data/samples --mock --output /app/data/outputs/lote_demo
+docker compose run --rm cli batch /app/data/samples --output /app/data/outputs/lote_demo
 ```
 
 Cada lote genera:
@@ -337,8 +311,8 @@ data/outputs/<timestamp>_<nombre>/
 ```
 
 Métricas incluidas: acuerdo de categoría, cambios de categoría, confianza media
-y mediana por modo, tasa de revisión humana, tasa de mock, distribución de
-categorías, distribución de hibridación/reglas y duración media.
+y mediana por modo, tasa de revisión humana, distribución de categorías,
+distribución de hibridación/reglas y duración media.
 
 ### 5.3 Interfaz Streamlit
 
@@ -350,31 +324,18 @@ docker compose up ui
 La interfaz permite:
 
 - subir un video o indicar una ruta dentro de `/app/data`;
-- ajustar umbrales, `DEVICE`, modo mock, verificación externa y parámetros de
+- ajustar umbrales, `DEVICE`, verificación externa y parámetros de
   preprocesamiento;
 - comparar As-Is frente a To-Be;
 - revisar evidencia por agente, regiones XAI, transcripción, afirmaciones y
   contraste externo;
 - descargar JSON, Markdown y HTML de cada expediente.
 
-### 5.4 Modo mock para demostraciones
+### 5.4 Muestras de prueba
 
-Con `USE_MOCK_MODELS=true` (o `--mock`) no se descargan pesos. El perfil se
-deriva del nombre del archivo de forma determinista:
-
-| Patrón en el nombre | Comportamiento esperado |
-|---|---|
-| `synthetic*`, `generated*` | `S_gen` alto -> R2 -> `synthetic` |
-| `deepfake*`, `manipulad*` | `S_man` alto -> R4 -> `augmented` |
-| `voice*`, `clon*` | `S_aud` alto -> R1a |
-| `deepfake_voice*` | Audio + edición visual -> R5 |
-| `synthetic_deepfake*` | `S_gen` y `S_man` altos -> R3 |
-| `noface_noaudio*` | Sin cobertura -> R0 |
-
-Los expedientes mock llevan `mock=true` y limitaciones explícitas. Como `data/`
-no se versiona, las muestras se crean de forma local. Puedes generar un clip
-sintético con `ffmpeg` (dentro del contenedor) o copiar tus propios videos a
-`data/samples/` en el host.
+Como `data/` no se versiona, las muestras se crean de forma local. Puedes generar
+un clip sintético con `ffmpeg` (dentro del contenedor) o copiar tus propios videos
+a `data/samples/` en el host.
 
 ---
 
@@ -415,20 +376,10 @@ Sin GPU no uses el override: `docker-compose.yml` funciona en CPU y
 incluyen soporte CUDA; para una versión CUDA concreta, ajusta la instalación en
 el `Dockerfile`.
 
-### 6.2 Extras de la imagen
+Instalación local con pip:
 
-| `INSTALL_EXTRAS` | Contenido |
-|---|---|
-| `all` (default) | Modelos ML, Streamlit, pruebas |
-| `ui,dev` | CLI, Streamlit y pruebas (sin pesos ML) |
-| `ml` | Modelos forenses, ASR y audio |
-| vacío | Solo CLI, reglas, taxonomía y expedientes |
-
-Ejemplo:
-
-```powershell
-$env:INSTALL_EXTRAS = "ui,dev"
-docker compose build
+```bash
+pip install -r requirements.txt
 ```
 
 ---
@@ -447,17 +398,17 @@ Las pruebas cubren:
 
 - reglas R0–R7, umbrales, determinismo y prioridades;
 - restricciones de compatibilidad As-Is/To-Be;
-- ingesta, caché de preproceso, agentes mock y orquestador;
+- ingesta, caché de preproceso, agentes y orquestador;
 - expedientes JSON/Markdown/HTML, escapado y lote comparativo;
 - carga de configuración, precedencia de `.env`/YAML y CLI;
 - interfaz Streamlit con `AppTest`.
 
-No se requiere GPU ni red: el entorno de pruebas usa modo mock y archivos
+No se requiere GPU ni red: el entorno de pruebas usa heurísticas y archivos
 temporales. Las pruebas marcadas `network` están excluidas por defecto.
 
 En GitHub Actions, `.github/workflows/ci.yml` valida Compose, construye la imagen
-ligera (`ui,dev`), ejecuta `pytest`, corre `doctor` y hace un análisis mock de
-humo. Como `data/` no se versiona, el video de humo se **genera en tiempo de
+ligera (`ui,dev`), ejecuta `pytest`, corre `doctor` y hace un análisis de humo.
+Como `data/` no se versiona, el video de humo se **genera en tiempo de
 ejecución** con `ffmpeg` dentro de la imagen.
 
 ### 7.1 Ramas y promoción
@@ -469,11 +420,11 @@ feature/*  ->  dev  ->  test  ->  main
 hotfix/*   ------------------->  main
 ```
 
-| Rama | Propósito | Checks obligatorios para fusionar |
-|---|---|---|
-| `dev` | Integración de trabajo diario | CI (build + pruebas) |
-| `test` | Validación previa a producción; solo acepta PRs desde `dev` | `Validate promotion path`, `Build container image`, `Build and test (Docker, CPU)` |
-| `main` | Versión estable; solo acepta PRs desde `test` o `hotfix/*` | `Validate promotion path`, `Build container image`, `Build and test (Docker, CPU)` |
+|| Rama | Propósito | Checks obligatorios para fusionar |
+||---|---|---|
+|| `dev` | Integración de trabajo diario | CI (build + pruebas) |
+|| `test` | Validación previa a producción; solo acepta PRs desde `dev` | `Validate promotion path`, `Build container image`, `Build and test (Docker, CPU)` |
+|| `main` | Versión estable; solo acepta PRs desde `test` o `hotfix/*` | `Validate promotion path`, `Build container image`, `Build and test (Docker, CPU)` |
 
 El job `Validate promotion path` rechaza cualquier PR que no respete esa ruta.
 Para que las reglas se apliquen de verdad, configura la protección de ramas en
@@ -517,17 +468,14 @@ Salida por video:
 
 ## 9. Solución de problemas
 
-| Síntoma | Causa probable | Acción |
-|---|---|---|
-| `ffmpeg no esta disponible` | Imagen incompleta o comando fuera del contenedor | Reconstruye la imagen y ejecuta con `docker compose run` |
-| `OpenCV no disponible` | Extras `cv`/`ml` no instalados | Reconstruye con `INSTALL_EXTRAS=all` |
-| `S_aud`/`S_man` nulos | Sin audio/rostro o modelos ausentes | Revisa `doctor` y configura modelos |
-| Todos los resultados son mock | `USE_MOCK_MODELS=true` | Cámbialo a `false` en `.env` |
-| Ollama no responde | Servicio apagado o URL incorrecta | `ollama serve` y `host.docker.internal` |
-| Sin coincidencias externas | `not_found` legítimo | No asumas veracidad |
-| GPU no detectada | Driver/CUDA o falta el override | Usa `docker-compose.gpu.yml` y revisa `DEVICE` |
-| Memoria GPU insuficiente | `large-v3`/modelos grandes | Usa modelos menores, `int8`, menos frames |
-| `docker compose` pide `.env` | No existe el archivo | `copy .env.example .env` |
+|| Síntoma | Causa probable | Acción |
+||---|---|---|
+|| `ffmpeg no esta disponible` | Imagen incompleta o comando fuera del contenedor | Reconstruye la imagen y ejecuta con `docker compose run` |
+|| `OpenCV no disponible` | Dependencias no instaladas | Reinstala con `pip install -r requirements.txt` |
+|| `S_aud`/`S_man` nulos | Sin audio/rostro o modelos ausentes | Revisa `doctor` y descarga modelos con el script |
+|| GPU no detectada | Driver/CUDA o falta el override | Usa `docker-compose.gpu.yml` y revisa `DEVICE` |
+|| Memoria GPU insuficiente | `large-v3`/modelos grandes | Usa modelos menores, `int8`, menos frames |
+|| `docker compose` pide `.env` | No existe el archivo | `copy .env.example .env` |
 
 ### Límites conocidos
 
@@ -546,5 +494,7 @@ Salida por video:
 - `Indicaciones.md` (raíz del repositorio): requisitos originales de la tesis.
 - `config/thresholds.yaml`: umbrales y notas de diseño.
 - `.env.example`: todas las variables documentadas.
+- `requirements.txt`: dependencias del proyecto.
+- `scripts/download_models.py`: script para descargar los modelos necesarios.
 - `src/core/taxonomy.py`: definiciones First Draft y compatibilidad.
 - `src/core/rules_engine.py`: implementación R0–R7.

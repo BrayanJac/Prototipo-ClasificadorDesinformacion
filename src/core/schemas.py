@@ -66,7 +66,6 @@ class AgentStatus(StrEnum):
 
 
 class ModelBackend(StrEnum):
-    MOCK = "mock"
     TRANSFORMERS = "transformers"
     HEURISTIC = "heuristic"
     HEURISTIC_GPU = "heuristic_gpu"
@@ -179,7 +178,6 @@ class VisionEvidence(BaseSchema):
     model_manip: str | None = None
     model_gen: str | None = None
     frames_analyzed: int = Field(default=0, ge=0)
-    mock: bool = False
     notes: list[str] = Field(default_factory=list)
 
 
@@ -199,7 +197,6 @@ class AudioEvidence(BaseSchema):
     backend: ModelBackend = ModelBackend.NONE
     model_synth: str | None = None
     lip_sync_backend: str | None = None
-    mock: bool = False
     notes: list[str] = Field(default_factory=list)
 
 
@@ -230,7 +227,6 @@ class TextEvidence(BaseSchema):
     entities: list[str] = Field(default_factory=list)
     llm_backend: str | None = None
     asr_backend: str | None = None
-    mock: bool = False
     notes: list[str] = Field(default_factory=list)
 
 
@@ -243,17 +239,9 @@ class FactCheckHit(BaseSchema):
     claim_reviewed: str | None = None
 
 
-class WikipediaHit(BaseSchema):
-    title: str
-    url: str | None = None
-    snippet: str | None = None
-    query: str | None = None
-
-
 class ExternalEvidence(BaseSchema):
     status: ExternalFactStatus = ExternalFactStatus.NOT_FOUND
     fact_check_hits: list[FactCheckHit] = Field(default_factory=list)
-    wikipedia_hits: list[WikipediaHit] = Field(default_factory=list)
     queries: list[str] = Field(default_factory=list)
     checked_claims: int = Field(default=0, ge=0)
     disabled: bool = False
@@ -266,7 +254,7 @@ class ExternalEvidence(BaseSchema):
 
     @property
     def any_hit(self) -> bool:
-        return bool(self.fact_check_hits or self.wikipedia_hits)
+        return bool(self.fact_check_hits)
 
 
 class EvidenceBundle(BaseSchema):
@@ -337,7 +325,6 @@ class AnalysisResult(BaseSchema):
     agent_status: dict[str, AgentStatus] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     timings: AnalysisTimings = Field(default_factory=AnalysisTimings)
-    mock: bool = False
     config_fingerprint: str = ""
     generated_at: datetime = Field(default_factory=utc_now)
 
@@ -360,8 +347,6 @@ class AnalysisResult(BaseSchema):
 class ConfigSnapshot(BaseSchema):
     device: str
     resolved_device: str
-    mock_models: bool
-    mock_data: bool
     thresholds: dict[str, float] = Field(default_factory=dict)
     models: dict[str, str | None] = Field(default_factory=dict)
     llm: dict[str, str | None] = Field(default_factory=dict)
@@ -399,7 +384,6 @@ class Dossier(BaseSchema):
     limitations: list[str] = Field(default_factory=list)
     config: ConfigSnapshot
     timings: AnalysisTimings = Field(default_factory=AnalysisTimings)
-    mock: bool = False
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -430,7 +414,6 @@ class ModeMetrics(BaseSchema):
     mean_confidence: float | None = None
     median_confidence: float | None = None
     human_review_rate: float | None = None
-    mock_rate: float | None = None
     category_distribution: dict[str, int] = Field(default_factory=dict)
     hybridization_distribution: dict[str, int] = Field(default_factory=dict)
     rule_distribution: dict[str, int] = Field(default_factory=dict)

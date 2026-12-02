@@ -113,11 +113,7 @@ def _external_rows(dossier: Dossier) -> list[list[object]]:
     return rows
 
 
-def _wiki_rows(dossier: Dossier) -> list[list[object]]:
-    return [
-        [hit.title, hit.query or "", (hit.snippet or "")[:240], hit.url or "n/d"]
-        for hit in dossier.evidence.external.wikipedia_hits
-    ]
+
 
 
 def _alert_rows(dossier: Dossier) -> list[list[object]]:
@@ -149,9 +145,6 @@ def dossier_to_markdown(dossier: Dossier) -> str:
     lines.append(f"**Generado (UTC):** {dossier.generated_at.isoformat()}  ")
     lines.append(f"**Esquema:** {dossier.schema_version}")
     lines.append("")
-    if dossier.mock:
-        lines.append("> **ADVERTENCIA:** expediente generado con datos simulados (mock).")
-        lines.append("")
 
     lines.append("## 1. Resultado")
     lines.append("")
@@ -195,7 +188,7 @@ def dossier_to_markdown(dossier: Dossier) -> str:
                 ["face_coverage", _fmt(vision.face_coverage), "proporción de fotogramas con rostro"],
                 ["real_scene", _value(vision.real_scene), "base real de cámara"],
                 ["escena estática generada", _value(vision.scene_is_static_generated), "posible imagen generada"],
-                ["backend", vision.backend.value, "modelo/mock/heurística"],
+                ["backend", vision.backend.value, "modelo/heurística"],
                 ["fotogramas", vision.frames_analyzed, "analizados"],
             ],
         )
@@ -225,7 +218,7 @@ def dossier_to_markdown(dossier: Dossier) -> str:
                 ["lip_sync_score", _fmt(audio.lip_sync_score), "sincronía labial"],
                 ["audio_quality", _fmt(audio.audio_quality), "calidad analizable"],
                 ["habla detectada", _value(audio.speech_detected), "VAD"],
-                ["backend", audio.backend.value, "modelo/mock/heurística"],
+                ["backend", audio.backend.value, "modelo/heurística"],
                 ["lip_sync backend", audio.lip_sync_backend or "n/d", "método"],
             ],
         )
@@ -302,16 +295,6 @@ def dossier_to_markdown(dossier: Dossier) -> str:
             )
         )
         lines.append("")
-    if external.wikipedia_hits:
-        lines.append("**Wikipedia (apoyo documental):**")
-        lines.append("")
-        lines.append(
-            _md_table(
-                ["Título", "Consulta", "Extracto", "URL"],
-                _wiki_rows(dossier),
-            )
-        )
-        lines.append("")
     if external.notes:
         lines.extend(f"- {note}" for note in external.notes)
         lines.append("")
@@ -338,8 +321,6 @@ def dossier_to_markdown(dossier: Dossier) -> str:
             [
                 ["Dispositivo solicitado", dossier.config.device],
                 ["Dispositivo resuelto", dossier.config.resolved_device],
-                ["Mock models", _value(dossier.config.mock_models)],
-                ["Mock data", _value(dossier.config.mock_data)],
                 ["Fingerprint", dossier.config.fingerprint],
                 ["Whisper", dossier.config.models.get("whisper")],
                 ["Modelo S_man", dossier.config.models.get("vision_manip")],
@@ -457,12 +438,6 @@ def dossier_to_html(dossier: Dossier) -> str:
     parts.append(f"<p><strong>Generado (UTC):</strong> {_e(dossier.generated_at.isoformat())}</p>")
     parts.append("</header>")
 
-    if dossier.mock:
-        parts.append(
-            '<div class="notice"><strong>ADVERTENCIA:</strong> expediente generado con '
-            "datos simulados (mock). No usar como resultado forense.</div>"
-        )
-
     level = dossier.confidence_level.value
     parts.append("<section><h2>1. Resultado</h2>")
     parts.append(
@@ -503,7 +478,7 @@ def dossier_to_html(dossier: Dossier) -> str:
                 ["face_coverage", _fmt(vision.face_coverage), "fotogramas con rostro"],
                 ["real_scene", _value(vision.real_scene), "base real de cámara"],
                 ["escena estática generada", _value(vision.scene_is_static_generated), "posible imagen generada"],
-                ["backend", vision.backend.value, "modelo/mock/heurística"],
+                ["backend", vision.backend.value, "modelo/heurística"],
                 ["fotogramas", vision.frames_analyzed, "analizados"],
             ],
         )
@@ -530,7 +505,7 @@ def dossier_to_html(dossier: Dossier) -> str:
                 ["lip_sync_score", _fmt(audio.lip_sync_score), "sincronía labial"],
                 ["audio_quality", _fmt(audio.audio_quality), "calidad analizable"],
                 ["habla detectada", _value(audio.speech_detected), "VAD"],
-                ["backend", audio.backend.value, "modelo/mock/heurística"],
+                ["backend", audio.backend.value, "modelo/heurística"],
                 ["lip_sync backend", audio.lip_sync_backend or "n/d", "método"],
             ],
         )
@@ -617,19 +592,6 @@ def dossier_to_html(dossier: Dossier) -> str:
             for row in rows
         )
         parts.append(f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
-    if external.wikipedia_hits:
-        parts.append("<h4>Wikipedia (apoyo documental)</h4>")
-        rows = []
-        for hit in external.wikipedia_hits:
-            safe = _safe_url(hit.url)
-            link = f'<a href="{safe}" rel="noopener noreferrer">enlace</a>' if safe else _e(hit.url or "n/d")
-            rows.append([hit.title, hit.query or "", (hit.snippet or "")[:300], link])
-        head = "".join(f"<th>{_e(item)}</th>" for item in ["Título", "Consulta", "Extracto", "URL"])
-        body = "".join(
-            "<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>"
-            for row in rows
-        )
-        parts.append(f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
     if external.notes:
         parts.append("<ul>")
         parts.extend(f"<li>{_e(note)}</li>" for note in external.notes)
@@ -648,8 +610,6 @@ def dossier_to_html(dossier: Dossier) -> str:
     config_rows: list[list[object]] = [
         ["Dispositivo solicitado", dossier.config.device],
         ["Dispositivo resuelto", dossier.config.resolved_device],
-        ["Mock models", _value(dossier.config.mock_models)],
-        ["Mock data", _value(dossier.config.mock_data)],
         ["Fingerprint", dossier.config.fingerprint],
         ["Whisper", dossier.config.models.get("whisper")],
         ["Modelo S_man", dossier.config.models.get("vision_manip")],
