@@ -1,5 +1,7 @@
 # Prototipo de clasificación de desinformación audiovisual
 
+[![CI](https://github.com/BrayanJac/Prototipo-ClasificadorDesinformacion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BrayanJac/Prototipo-ClasificadorDesinformacion/actions/workflows/ci.yml)
+
 Prototipo de tesis que clasifica videos de desinformación audiovisual comparando
 dos configuraciones de la Matriz de First Draft:
 
@@ -442,6 +444,11 @@ Las pruebas cubren:
 
 No se requiere GPU ni red: el entorno de pruebas usa modo mock y archivos
 temporales. Las pruebas marcadas `network` están excluidas por defecto.
+
+En GitHub Actions, `.github/workflows/ci.yml` valida Compose, construye la imagen
+ligera (`ui,dev`), ejecuta `pytest`, corre `doctor` y hace un análisis mock de
+humo. El flujo se dispara en `push`/`pull_request` hacia `main` y de forma
+manual.
 
 ---
 

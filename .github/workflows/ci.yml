@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: disinfo-classifier:ci
+  INSTALL_EXTRAS: ui,dev
+
+jobs:
+  docker-tests:
+    name: Build and test (Docker, CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}
+          build-args: |
+            INSTALL_EXTRAS=${{ env.INSTALL_EXTRAS }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run test suite
+        run: docker run --rm --entrypoint python "$IMAGE" -m pytest -q
+
+      - name: Verify environment
+        run: docker run --rm "$IMAGE" doctor
+
+      - name: Smoke test analysis
+        run: |
+          docker run --rm \
+            -v "$PWD/data:/app/data" \
+            "$IMAGE" \
+            analyze /app/data/samples/synthetic_deepfake.mp4 \
+              --mock --mode both --no-export
