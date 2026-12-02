@@ -1,0 +1,25 @@
+# Dependencias base para CLI, motor de reglas, taxonomía y expedientes
+pydantic>=2.5,<3
+pydantic-settings>=2.1,<3
+python-dotenv>=1.0
+PyYAML>=6.0
+numpy>=1.24
+
+# Procesamiento de video (rostros, regiones de alerta)
+opencv-python-headless>=4.8
+
+# Modelos forenses, ASR y audio
+torch>=2.1
+torchvision>=0.16
+transformers>=4.38
+faster-whisper>=1.0
+librosa>=0.10
+soundfile>=0.12
+
+# Interfaz visual (Streamlit)
+streamlit>=1.30
+pandas>=2.0
+
+# Pruebas
+pytest>=7.4
+pytest-cov>=4.1

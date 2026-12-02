@@ -59,7 +59,7 @@ def safe_slug(value: str, max_length: int = 80) -> str:
 
 
 def find_project_root(start: str | Path | None = None) -> Path:
-    """Busca la raiz del proyecto hacia arriba (pyproject.toml / .git)."""
+    """Busca la raiz del proyecto hacia arriba (requirements.txt / .git)."""
 
     env_root = os.getenv("DISINFO_PROJECT_ROOT")
     if env_root:
@@ -71,7 +71,7 @@ def find_project_root(start: str | Path | None = None) -> Path:
     module_root = Path(__file__).resolve().parents[2]
     candidates.append(module_root)
     for candidate in candidates:
-        if (candidate / "pyproject.toml").exists() or (candidate / ".git").exists():
+        if (candidate / "requirements.txt").exists() or (candidate / ".git").exists():
             return candidate
     return module_root
 

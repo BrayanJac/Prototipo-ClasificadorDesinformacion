@@ -4,9 +4,6 @@
 # Construccion por defecto (CPU/GPU segun el host de Docker):
 #   docker build -t disinfo-classifier .
 #
-# Solo interfaz/CLI sin modelos pesados (util para CI):
-#   docker build --build-arg INSTALL_EXTRAS=ui,dev -t disinfo-classifier:light .
-#
 # Por defecto la imagen funciona en CPU. Para GPU se necesita NVIDIA Container
 # Toolkit en el host y el override docker-compose.gpu.yml (que aplica
 # `gpus: all`). Los wheels de PyTorch para Linux publicados en PyPI incluyen
@@ -16,7 +13,6 @@
 ARG BASE_IMAGE=python:3.11-slim
 FROM ${BASE_IMAGE}
 
-ARG INSTALL_EXTRAS=all
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -25,7 +21,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DATA_DIR=/app/data \
     CACHE_DIR=/app/data/cache \
     OUTPUT_DIR=/app/data/outputs \
-    UPLOADS_DIR=/app/data/uploads
+    UPLOADS_DIR=/app/data/uploads \
+    MODELS_DIR=/app/models
 
 # ffmpeg/ffprobe para audio y libsndfile1 para lectura de audio.
 RUN apt-get update \
@@ -40,16 +37,16 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
+COPY requirements.txt README.md ./
 COPY src ./src
 COPY config ./config
 COPY tests ./tests
 COPY .env.example ./.env.example
 
-RUN python -m pip install --upgrade pip \
-    && python -m pip install ".[${INSTALL_EXTRAS}]"
+RUN python -m pip install --upgrade pip && \
+    python -m pip install -r requirements.txt
 
-RUN mkdir -p /app/data/samples /app/data/cache /app/data/outputs /app/data/uploads
+RUN mkdir -p /app/data/samples /app/data/cache /app/data/outputs /app/data/uploads /app/models
 
 EXPOSE 8501
 
