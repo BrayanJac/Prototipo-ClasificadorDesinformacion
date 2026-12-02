@@ -1,0 +1,44 @@
+# =============================================================================
+# Umbrales del prototipo (documentacion ejecutable)
+# -----------------------------------------------------------------------------
+# Precedencia: .env / variables de entorno > este YAML > defaults del codigo.
+# La CLI y los agentes leen los valores efectivos desde Settings.
+# =============================================================================
+version: 1
+
+fusion:
+  # Zona gris [TAU_MEDIO, TAU_ALTO)
+  tau_medio: 0.45
+  tau_alto: 0.75
+
+coverage:
+  # Cobertura facial minima para considerar usable la evidencia visual.
+  min_face_coverage: 0.25
+  # Calidad minima de audio (SNR/energia/inteligibilidad aproximada).
+  min_audio_quality: 0.30
+  # Si lip_sync_score < umbral se interpreta como desincronizacion/edicion visual.
+  lip_sync_threshold: 0.50
+
+confidence:
+  # Por debajo de este valor la confianza es baja y exige revision humana.
+  low_threshold: 0.55
+  # A partir de este valor la confianza es alta (si no hay alertas).
+  high_threshold: 0.75
+
+classification:
+  # Categorias First Draft que presuponen una base real de camara.
+  # Un registro 'synthetic' puro no puede recibir estas categorias.
+  requires_real_base:
+    - manipulated_content
+    - false_context
+    - false_connection
+    - false_attribution
+    - misleading_content
+
+rules:
+  # R6 solo aplica si hay audio y rostro utilizables.
+  r6_requires_full_coverage: true
+  # R7 puede degradar a organic de baja confianza (false = inconclusive).
+  r7_allow_low_confidence_organic: false
+  # R5 se evalua antes que R4 cuando hay audio sintetico y edicion visual.
+  r5_before_r4_for_combined_evidence: true
