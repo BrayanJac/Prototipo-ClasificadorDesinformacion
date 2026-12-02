@@ -447,8 +447,8 @@ temporales. Las pruebas marcadas `network` están excluidas por defecto.
 
 En GitHub Actions, `.github/workflows/ci.yml` valida Compose, construye la imagen
 ligera (`ui,dev`), ejecuta `pytest`, corre `doctor` y hace un análisis mock de
-humo. El flujo se dispara en `push`/`pull_request` hacia `main` y de forma
-manual.
+humo. El flujo se dispara en `push` a `main`, en cualquier `pull_request` y de
+forma manual.
 
 ---
 
