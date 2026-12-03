@@ -107,7 +107,9 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
         signals.lip_sync_score is not None
         and signals.lip_sync_score < th.lip_sync_threshold
     )
-    real_base = face_ok and signals.real_scene is not False and gen_low
+    # ``real_scene`` solo es True si un detector forense real valido la base.
+    # En modo heuristico queda None y no debe habilitar reglas de "base real".
+    real_base = face_ok and signals.real_scene is True and gen_low
 
     derived: dict[str, Any] = {
         "s_aud": s_aud,
@@ -285,7 +287,14 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
         )
 
     # R6 -------------------------------------------------------------------
-    if coverage and audio_low and gen_low and man_low and not signals.contradictory_signals:
+    if (
+        coverage
+        and signals.real_scene is True
+        and audio_low
+        and gen_low
+        and man_low
+        and not signals.contradictory_signals
+    ):
         strongest = max(s_aud or 0.0, s_gen or 0.0, s_man or 0.0)
         margin = (th.tau_medio - strongest) / th.tau_medio if th.tau_medio > 0 else 0.0
         confidence = round(clamp(0.64 + 0.30 * margin, 0.0, 0.96), 3)
@@ -294,8 +303,8 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             Hybridization.ORGANIC,
             (
                 f"R6: S_aud={_fmt(s_aud)}, S_gen={_fmt(s_gen)} y S_man={_fmt(s_man)} "
-                f"< TAU_MEDIO con cobertura suficiente (rostro y audio). "
-                "Sin señales forenses de hibridación."
+                f"< TAU_MEDIO con cobertura suficiente (rostro y audio) y base real "
+                "validada por un detector forense. Sin señales de hibridación."
             ),
             confidence,
             ["organic_av", "full_coverage"],

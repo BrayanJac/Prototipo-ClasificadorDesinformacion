@@ -82,6 +82,25 @@ def build_dossier(result: AnalysisResult, settings: Settings) -> Dossier:
             "Uno o mas agentes usaron una linea base heuristica al no disponer de "
             "pesos forenses validados; el resultado requiere revision."
         )
+    vision_notes = " ".join(result.evidence.vision.notes or [])
+    if "S_man heurístico" in vision_notes:
+        limitations.append(
+            "La deteccion de manipulacion facial localizada (S_man) uso una linea "
+            "base heuristica aunque S_gen provenga de un modelo real; interpretar "
+            "S_man con cautela."
+        )
+    if result.evidence.vision.backend == ModelBackend.TRANSFORMERS:
+        limitations.append(
+            "VideoMAE solo reconoce la generacion visual dentro de su corpus de "
+            "entrenamiento; un S_gen bajo no prueba autenticidad ni descarta "
+            "generadores fuera de su distribucion."
+        )
+    if result.evidence.audio.backend == ModelBackend.PYTORCH:
+        limitations.append(
+            "AASIST fue entrenado en ASVspoof2019 LA; su generalizacion a audio "
+            "real comprimido o de redes sociales es limitada y no descarta por si "
+            "sola una edicion."
+        )
     if result.evidence.external.disabled:
         limitations.append(
             "La verificacion externa estuvo deshabilitada (configuracion)."

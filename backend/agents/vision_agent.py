@@ -10,6 +10,7 @@ heuristicamente y el agente se marca ``degraded``.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +106,7 @@ class VisionAgent(BaseAgent):
         backend = ModelBackend.HEURISTIC
         models_used: list[str] = []
         heuristic_parts: list[str] = []
+        model_notes: list[str] = []
 
         manip_model = (context.settings.vision_manip_model or "").strip()
         gen_model = (context.settings.vision_gen_model or "").strip()
@@ -119,11 +121,13 @@ class VisionAgent(BaseAgent):
                 else:
                     heuristic_parts.append("S_man heurístico")
                 if gen_model:
-                    model_gen = _classify_images(
-                        [item[0].path for item in loaded], gen_model, context
+                    model_gen, gen_note = _classify_video(
+                        gen_model, context, loaded
                     )
                     s_gen = model_gen
                     models_used.append(gen_model)
+                    if gen_note:
+                        model_notes.append(gen_note)
                 else:
                     heuristic_parts.append("S_gen heurístico")
                 if models_used:
@@ -147,9 +151,13 @@ class VisionAgent(BaseAgent):
         scene_is_static_generated = bool(
             static_scene and s_gen is not None and s_gen >= context.settings.tau_medio
         )
+        # ``real_scene`` solo se afirma cuando un modelo forense real produjo
+        # S_gen. En modo heuristico queda en None: un S_gen bajo no demuestra
+        # autenticidad (podria ser un generador fuera de distribucion).
+        real_backend = backend == ModelBackend.TRANSFORMERS and bool(models_used)
         real_scene = (
             s_gen < context.settings.tau_medio and not scene_is_static_generated
-            if s_gen is not None
+            if real_backend and s_gen is not None
             else None
         )
         if face_coverage <= 0:
@@ -160,8 +168,14 @@ class VisionAgent(BaseAgent):
         ]
         if models_used:
             notes.append("Modelos visuales: " + ", ".join(models_used) + ".")
+        notes.extend(model_notes)
         if heuristic_parts:
             notes.append("Componentes heurísticos: " + ", ".join(sorted(set(heuristic_parts))) + ".")
+        if real_scene is not None:
+            notes.append(
+                "real_scene se deriva de S_gen < TAU_MEDIO: indica ausencia de "
+                "evidencia de generacion, no prueba de autenticidad."
+            )
         if man_samples:
             notes.append(
                 f"Inconsistencia facial media por fotograma: {np.mean(man_samples):.3f}."
@@ -385,3 +399,128 @@ def _classify_images(paths: list[str], model_id: str, context: AgentContext) -> 
         result = classifier(image_path)
         scores.append(_positive_probability(result))
     return round(float(np.mean(scores)) if scores else 0.5, 4)
+
+
+def _resolve_model_reference(model_id: str, settings: Any) -> Path:
+    path = Path(model_id).expanduser()
+    if not path.is_absolute():
+        candidate = Path(settings.project_root) / path
+        if candidate.exists() or path.suffix.lower() in {".pth", ".pt", ".bin"}:
+            path = candidate
+    return path
+
+
+def _is_videomae_model(reference: Path | str, original_id: str) -> bool:
+    path = Path(reference)
+    if path.is_dir():
+        config_path = path / "config.json"
+        if config_path.exists():
+            try:
+                payload = json.loads(config_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                payload = {}
+            if str(payload.get("model_type", "")).lower() == "videomae":
+                return True
+            architectures = payload.get("architectures") or []
+            if any("VideoMAE" in str(item) for item in architectures):
+                return True
+    return "videomae" in original_id.lower()
+
+
+def _sample_frames_for_videomae(
+    context: AgentContext,
+    loaded: list[tuple[Any, np.ndarray]],
+    num_frames: int = 16,
+) -> tuple[list[np.ndarray], str]:
+    """Muestrea ``num_frames`` uniformes del video original (o de los frames)."""
+
+    import cv2
+
+    frames: list[np.ndarray] = []
+    source = "fotogramas preprocesados"
+    video_path = Path(context.media.path) if context.media.path else None
+    if video_path is not None and video_path.exists():
+        capture = cv2.VideoCapture(str(video_path))
+        if capture.isOpened():
+            try:
+                fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+                count = float(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+                duration = context.media.duration_seconds or (
+                    count / fps if fps > 0 and count > 0 else 0.0
+                )
+                if duration and duration > 0:
+                    timestamps = [
+                        duration * (index + 0.5) / num_frames
+                        for index in range(num_frames)
+                    ]
+                else:
+                    step = 1.0 / max(1.0, fps or 1.0)
+                    timestamps = [index * step for index in range(num_frames)]
+                for timestamp in timestamps:
+                    capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
+                    ok, frame = capture.read()
+                    if not ok or frame is None:
+                        continue
+                    frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                if frames:
+                    source = "video original"
+            finally:
+                capture.release()
+
+    if not frames and loaded:
+        indices = np.linspace(0, len(loaded) - 1, num_frames)
+        for index in indices:
+            image = loaded[int(round(index))][1]
+            frames.append(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+
+    if not frames:
+        raise RuntimeError("No hay fotogramas para VideoMAE.")
+    if len(frames) < num_frames:
+        repeats = int(np.ceil(num_frames / len(frames)))
+        frames = (frames * repeats)[:num_frames]
+    return frames[:num_frames], source
+
+
+def _classify_video(
+    model_id: str,
+    context: AgentContext,
+    loaded: list[tuple[Any, np.ndarray]],
+) -> tuple[float, str | None]:
+    """S_gen con VideoMAE (16 frames) o con un clasificador de imagenes."""
+
+    reference = _resolve_model_reference(model_id, context.settings)
+    if not _is_videomae_model(reference, model_id):
+        paths = [item[0].path for item in loaded]
+        return _classify_images(paths, model_id, context), None
+
+    import torch
+    from transformers import (  # importacion diferida
+        VideoMAEForVideoClassification,
+        VideoMAEImageProcessor,
+    )
+
+    from core.gpu import GPU_LOCK
+
+    model_source = str(reference) if reference.exists() else model_id
+    frames, source = _sample_frames_for_videomae(context, loaded)
+    device = torch.device(context.settings.resolved_device)
+
+    with GPU_LOCK:
+        processor = VideoMAEImageProcessor.from_pretrained(model_source)
+        model = VideoMAEForVideoClassification.from_pretrained(model_source)
+        model.to(device)
+        model.eval()
+        inputs = processor(frames, return_tensors="pt")
+        inputs = {key: value.to(device) for key, value in inputs.items()}
+        with torch.no_grad():
+            logits = model(**inputs).logits
+        fake_index = int(model.config.label2id.get("fake", 1))
+        probability = torch.softmax(logits.float(), dim=-1)[0, fake_index].item()
+        del model, inputs, logits
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    note = (
+        f"S_gen por VideoMAE ({len(frames)} fotogramas, fuente: {source})."
+    )
+    return round(float(clamp(probability)), 4), note

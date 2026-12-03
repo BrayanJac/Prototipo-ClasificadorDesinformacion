@@ -1,12 +1,15 @@
 """Agente de audio y sincronia audiovisual.
 
 Evalua:
-- S_aud: probabilidad de voz sintetica/clonada (Wav2Vec2/WavLM o heuristica).
+- S_aud: probabilidad de voz sintetica/clonada. Soporta AASIST (checkpoint
+  ``.pth``/``.pt``), modelos de Hugging Face ``audio-classification`` o heuristica.
 - lip_sync_score: coherencia entre movimiento labial y envolvente de audio.
 - audio_quality, habla detectada y tramos anomalos.
 
 La linea base heuristica usa rasgos espectrales, MFCC y correlacion
 movimiento-audio. Se marca ``degraded`` porque no sustituye al modelo entrenado.
+AASIST se ejecuta en CPU (es pequeno) para no competir por la GPU con VideoMAE
+y Whisper en equipos de 4 GB.
 """
 
 from __future__ import annotations
@@ -39,6 +42,10 @@ _POSITIVE_AUDIO_TOKENS = (
     "ai",
 )
 _REAL_AUDIO_TOKENS = ("real", "genuine", "human", "natural", "authentic", "bonafide")
+
+_AASIST_SAMPLE_RATE = 16_000
+_AASIST_SAMPLES = 64_600  # ~4.04 s, longitud de entrada de ASVspoof 2019
+_CHECKPOINT_SUFFIXES = {".pth", ".pt", ".ckpt"}
 
 
 class AudioAVAgent(BaseAgent):
@@ -94,9 +101,13 @@ class AudioAVAgent(BaseAgent):
             warnings.append("Audio sin habla detectada.")
         elif model_id:
             try:
+                is_aasist = _is_aasist_checkpoint(model_id, context.settings)
                 s_aud = _classify_audio(samples, sample_rate, model_id, context)
-                backend = ModelBackend.TRANSFORMERS
-                notes.append(f"Modelo de audio: {model_id}.")
+                backend = (
+                    ModelBackend.PYTORCH if is_aasist else ModelBackend.TRANSFORMERS
+                )
+                kind = "AASIST" if is_aasist else "Hugging Face"
+                notes.append(f"Modelo de audio ({kind}): {model_id}.")
             except Exception as exc:  # noqa: BLE001
                 message = (
                     f"Fallo del modelo de audio ({type(exc).__name__}: {exc})."
@@ -129,8 +140,9 @@ class AudioAVAgent(BaseAgent):
                 )
             )
 
-        status = AgentStatus.OK if backend == ModelBackend.TRANSFORMERS else AgentStatus.DEGRADED
-        if backend == ModelBackend.HEURISTIC:
+        real_backends = {ModelBackend.TRANSFORMERS, ModelBackend.PYTORCH}
+        status = AgentStatus.OK if backend in real_backends else AgentStatus.DEGRADED
+        if backend in {ModelBackend.HEURISTIC, ModelBackend.HEURISTIC_GPU}:
             warnings.append(
                 "Resultado de audio degradado: la heuristica no sustituye a un "
                 "detector de voz sintetica entrenado."
@@ -429,9 +441,69 @@ def _positive_probability(predictions: Any) -> float:
     return 0.5
 
 
+def _resolve_model_reference(model_id: str, settings: Any) -> Path:
+    """Resuelve rutas relativas al proyecto sin romper ids de Hugging Face."""
+
+    path = Path(model_id).expanduser()
+    if not path.is_absolute():
+        candidate = Path(settings.project_root) / path
+        if candidate.exists() or path.suffix.lower() in _CHECKPOINT_SUFFIXES:
+            path = candidate
+    return path
+
+
+def _is_aasist_checkpoint(model_id: str, settings: Any) -> bool:
+    if not model_id:
+        return False
+    path = _resolve_model_reference(model_id, settings)
+    return path.suffix.lower() in _CHECKPOINT_SUFFIXES and path.is_file()
+
+
+def _prepare_aasist_input(samples: np.ndarray, sample_rate: int) -> "Any":
+    """Ajusta el audio a 16 kHz y 64600 muestras (pad por repeticion)."""
+
+    import torch
+
+    audio = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if audio.size == 0:
+        raise ValueError("Audio vacio para AASIST.")
+    if sample_rate != _AASIST_SAMPLE_RATE:
+        target = max(1, int(round(audio.size * _AASIST_SAMPLE_RATE / sample_rate)))
+        source_axis = np.linspace(0.0, 1.0, audio.size, endpoint=False)
+        target_axis = np.linspace(0.0, 1.0, target, endpoint=False)
+        audio = np.interp(target_axis, source_axis, audio).astype(np.float32)
+    if audio.size < _AASIST_SAMPLES:
+        repeats = int(np.ceil(_AASIST_SAMPLES / audio.size))
+        audio = np.tile(audio, repeats)
+    audio = audio[:_AASIST_SAMPLES]
+    return torch.from_numpy(audio).unsqueeze(0)
+
+
+def _classify_aasist(
+    samples: np.ndarray, sample_rate: int, checkpoint: Path
+) -> float:
+    import torch
+
+    from agents.aasist_net import load_aasist
+
+    model = load_aasist(str(checkpoint), device="cpu")
+    inputs = _prepare_aasist_input(samples, sample_rate)
+    with torch.no_grad():
+        _, logits = model(inputs)
+    # Indice 0 = spoof/sintetico; indice 1 = bona fide (wrapper oficial).
+    probability = torch.softmax(logits, dim=-1)[0, 0].item()
+    return round(float(clamp(probability)), 4)
+
+
 def _classify_audio(
     samples: np.ndarray, sample_rate: int, model_id: str, context: AgentContext
 ) -> float:
+    checkpoint = _resolve_model_reference(model_id, context.settings)
+    if checkpoint.suffix.lower() in _CHECKPOINT_SUFFIXES:
+        if not checkpoint.is_file():
+            raise FileNotFoundError(f"No existe el checkpoint de audio: {checkpoint}")
+        return _classify_aasist(samples, sample_rate, checkpoint)
+
     from transformers import pipeline
 
     device = 0 if context.settings.resolved_device == "cuda" else -1

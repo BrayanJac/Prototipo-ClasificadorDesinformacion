@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from agents.base import AgentContext, BaseAgent
+from core.gpu import GPU_LOCK
 from core.schemas import (
     AgentStatus,
     Claim,
@@ -259,33 +260,35 @@ def _transcribe(
             )
         try:
             download_root = str(context.settings.models_dir / "whisper")
-            model = WhisperModel(
-                context.settings.whisper_model,
-                device=device,
-                compute_type=compute_type,
-                download_root=download_root,
-            )
-            iterator, info = model.transcribe(
-                str(audio_path),
-                language=None,
-                vad_filter=True,
-                beam_size=5,
-            )
-            segments: list[TranscriptSegment] = []
-            for segment in iterator:
-                text = (getattr(segment, "text", "") or "").strip()
-                if not text:
-                    continue
-                segments.append(
-                    TranscriptSegment(
-                        start=max(0.0, float(getattr(segment, "start", 0.0) or 0.0)),
-                        end=max(0.0, float(getattr(segment, "end", 0.0) or 0.0)),
-                        text=text,
-                    )
+            # La GPU es compartida con VideoMAE; el candado evita OOM en 4 GB.
+            with GPU_LOCK:
+                model = WhisperModel(
+                    context.settings.whisper_model,
+                    device=device,
+                    compute_type=compute_type,
+                    download_root=download_root,
                 )
-                if len(segments) >= 500:
-                    break
-            language = getattr(info, "language", None)
+                iterator, info = model.transcribe(
+                    str(audio_path),
+                    language=None,
+                    vad_filter=True,
+                    beam_size=5,
+                )
+                segments: list[TranscriptSegment] = []
+                for segment in iterator:
+                    text = (getattr(segment, "text", "") or "").strip()
+                    if not text:
+                        continue
+                    segments.append(
+                        TranscriptSegment(
+                            start=max(0.0, float(getattr(segment, "start", 0.0) or 0.0)),
+                            end=max(0.0, float(getattr(segment, "end", 0.0) or 0.0)),
+                            text=text,
+                        )
+                    )
+                    if len(segments) >= 500:
+                        break
+                language = getattr(info, "language", None)
             backend = f"faster-whisper:{context.settings.whisper_model}:{compute_type}"
             return segments, language, backend, None
         except Exception as exc:  # noqa: BLE001

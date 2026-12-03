@@ -143,3 +143,12 @@ def test_thresholds_from_settings_adapter():
     assert thresholds.tau_medio == 0.40
     assert thresholds.tau_alto == 0.80
     assert thresholds.confidence_low_threshold == 0.60
+
+
+@pytest.mark.parametrize("real_scene", [None, False])
+def test_organic_requires_a_real_forensic_backend(real_scene):
+    # Sin un detector forense real, las puntuaciones bajas no autorizan R6.
+    decision = evaluate_rules(signals(real_scene=real_scene), RuleThresholds())
+    assert decision.rule_id != RuleId.R6
+    assert decision.hybridization != Hybridization.ORGANIC
+

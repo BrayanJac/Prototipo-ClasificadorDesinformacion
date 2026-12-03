@@ -301,16 +301,41 @@ Variables del frontend en `frontend/.env.example`.
 ### 3.3 Modelos forenses
 
 Sin pesos configurados el pipeline funciona en modo degradado (heurísticas y
-revisión humana). Para usar modelos reales, coloca los checkpoints en `models/`
-y define las rutas o repositorios en `.env`:
+revisión humana). El repositorio incluye dos detectores listos para usar
+(los pesos no se versionan):
 
 ```dotenv
-VISION_MANIP_MODEL=models/vision/manip.pth
-VISION_GEN_MODEL=models/vision/gen.pth
-AUDIO_SYNTH_MODEL=models/audio/synth.pth
+# Detector visual global real/fake: VideoMAE (16 fotogramas, 224x224).
+VISION_GEN_MODEL=models/vision/videomae
+# Detector de voz sintética: checkpoint AASIST (16 kHz, 64600 muestras).
+AUDIO_SYNTH_MODEL=models/audio/aasist/AASIST.pth
+# Opcional: detector de manipulación facial localizada.
+VISION_MANIP_MODEL=
 ```
 
-Whisper y los modelos de HuggingFace usan `models/huggingface_cache/` gracias a
+- `VISION_GEN_MODEL` puede apuntar a un directorio Hugging Face con
+  `config.json` cuyo `model_type` sea `videomae`. En ese caso el agente muestrea
+  16 fotogramas del video original y marca el estado `ok`.
+- `AUDIO_SYNTH_MODEL` acepta un checkpoint `.pth`/`.pt` (se carga con la
+  arquitectura AASIST vendorizada en `backend/agents/aasist_net.py`, en CPU para
+  no competir con VideoMAE/Whisper) o un id/directorio de Hugging Face con
+  `pipeline(audio-classification)`.
+  - `S_aud` es la probabilidad de **spoof** (`logits[:, 0]`); `logits[:, 1]` es
+    `bona fide`, tal como define el wrapper oficial del checkpoint.
+  - La configuración de AASIST (`first_conv=128`,
+    `pool_ratios=[0.5,0.7,0.5,0.5]`, `temperatures=[2.0,2.0,100.0,100.0]`) no
+    está en el `state_dict`: si no coincide con el checkpoint, el modelo carga
+    sin error pero produce puntuaciones degeneradas.
+  - AASIST se entrenó en ASVspoof2019 LA; su generalización a audio real
+    comprimido es limitada (ver limitaciones del expediente).
+- Si `VISION_MANIP_MODEL` queda vacío, `S_man` sigue siendo heurístico y se
+  documenta en las notas y limitaciones del expediente; `S_gen` sí es una señal
+  forense real.
+- `real_scene` solo se afirma cuando un modelo real produjo `S_gen`. Un valor
+  bajo de `S_gen` significa "sin evidencia de generación", no "video auténtico":
+  VideoMAE puede no reconocer generadores fuera de su corpus de entrenamiento.
+
+Whisper y los modelos de Hugging Face usan `models/huggingface_cache/` gracias a
 `MODELS_DIR`. El script `scripts/download_models.py` contiene descargas de
 referencia para los checkpoints del prototipo; revisa sus rutas antes de usarlo
 en una configuración nueva. Los pesos nunca se versionan.

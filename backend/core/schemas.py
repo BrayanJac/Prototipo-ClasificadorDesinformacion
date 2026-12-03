@@ -67,6 +67,7 @@ class AgentStatus(StrEnum):
 
 class ModelBackend(StrEnum):
     TRANSFORMERS = "transformers"
+    PYTORCH = "pytorch"
     HEURISTIC = "heuristic"
     HEURISTIC_GPU = "heuristic_gpu"
     NONE = "none"
