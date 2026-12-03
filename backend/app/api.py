@@ -1,0 +1,368 @@
+"""API REST del prototipo (FastAPI).
+
+Expone el pipeline multimodal a un frontend React:
+
+- ``GET  /api/health``                 estado del servicio y configuracion.
+- ``GET  /api/videos``                 videos disponibles en ``DATA_DIR``.
+- ``POST /api/analyze``                sube un video y lo analiza.
+- ``POST /api/analyze/path``           analiza un video existente en ``DATA_DIR``.
+- ``GET  /api/dossiers``               lista expedientes JSON persistidos.
+- ``GET  /api/dossiers/{id}``          devuelve un expediente JSON.
+- ``GET  /api/dossiers/{id}/download`` descarga el expediente JSON.
+
+Toda la persistencia es JSON: no se guardan bases de datos ni estado en memoria.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Literal
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from agents.orchestrator import Orchestrator
+from config.settings import Settings, get_settings
+from core.schemas import Dossier, Mode
+from core.utils import atomic_write_text, safe_slug, utc_now
+from core.version import __version__
+from dossier.builder import build_dossier
+from dossier.exporters import dossier_to_json
+from pipeline.ingest import VIDEO_EXTENSIONS
+
+ModeValue = Literal["as-is", "to-be", "both"]
+_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_ORIGINS_ENV = "FRONTEND_ORIGINS"
+_DEFAULT_ORIGINS = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+)
+
+OrchestratorFactory = Callable[[Settings], Orchestrator]
+
+
+# ---------------------------------------------------------------------------
+# Modelos de la API
+# ---------------------------------------------------------------------------
+class AnalyzePathRequest(BaseModel):
+    path: str = Field(min_length=1)
+    mode: ModeValue = "both"
+
+
+class VideoListItem(BaseModel):
+    name: str
+    path: str
+    size_bytes: int
+    modified_at: str | None = None
+
+
+class DossierSummary(BaseModel):
+    id: str
+    filename: str
+    sha256: str
+    mode: str
+    category: str
+    category_label: str
+    hybridization: str | None = None
+    rule_id: str
+    confidence: float
+    confidence_level: str
+    requires_human_review: bool
+    generated_at: str
+
+
+class AnalyzeResponse(BaseModel):
+    dossiers: list[dict[str, Any]]
+    saved: list[str]
+
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+    device: str
+    resolved_device: str
+    models_dir: str
+    save_dir: str
+    thresholds: dict[str, float]
+    dossier_count: int
+    models_configured: bool
+
+
+# ---------------------------------------------------------------------------
+# Utilidades
+# ---------------------------------------------------------------------------
+def _parse_modes(value: str) -> list[Mode]:
+    normalized = (value or "both").strip().lower().replace("_", "-")
+    if normalized in {"as-is", "asis", "as is"}:
+        return [Mode.AS_IS]
+    if normalized in {"to-be", "tobe", "to be"}:
+        return [Mode.TO_BE]
+    if normalized == "both":
+        return [Mode.AS_IS, Mode.TO_BE]
+    raise HTTPException(
+        status_code=422,
+        detail="mode debe ser 'as-is', 'to-be' o 'both'.",
+    )
+
+
+def _dossiers_dir(settings: Settings) -> Path:
+    return Path(settings.output_dir) / "dossiers"
+
+
+def _dossier_path(settings: Settings, dossier_id: str) -> Path:
+    if not _ID_RE.match(dossier_id):
+        raise HTTPException(status_code=400, detail="Identificador de expediente invalido.")
+    return _dossiers_dir(settings) / f"{dossier_id}.json"
+
+
+def _persist(dossier: Dossier, settings: Settings) -> Path:
+    directory = _dossiers_dir(settings)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{dossier.id}.json"
+    atomic_write_text(path, dossier_to_json(dossier))
+    return path
+
+
+def _run_analysis(
+    path: Path,
+    mode_value: str,
+    settings: Settings,
+    factory: OrchestratorFactory,
+) -> AnalyzeResponse:
+    modes = _parse_modes(mode_value)
+    orchestrator = factory(settings)
+    results = orchestrator.analyze(str(path), modes)
+    dossiers = [build_dossier(results[mode], settings) for mode in modes]
+    saved: list[str] = []
+    payloads: list[dict[str, Any]] = []
+    for dossier in dossiers:
+        _persist(dossier, settings)
+        saved.append(str(_dossiers_dir(settings) / f"{dossier.id}.json"))
+        payloads.append(json.loads(dossier_to_json(dossier)))
+    return AnalyzeResponse(dossiers=payloads, saved=saved)
+
+
+def _summary(payload: dict[str, Any]) -> DossierSummary:
+    return DossierSummary(
+        id=str(payload.get("id", "")),
+        filename=str(payload.get("video", {}).get("filename", "")),
+        sha256=str(payload.get("sha256", "")),
+        mode=str(payload.get("mode", "")),
+        category=str(payload.get("category", "")),
+        category_label=str(payload.get("category_label", "")),
+        hybridization=payload.get("hybridization"),
+        rule_id=str(payload.get("rule_id", "")),
+        confidence=float(payload.get("confidence", 0.0)),
+        confidence_level=str(payload.get("confidence_level", "")),
+        requires_human_review=bool(payload.get("requires_human_review", False)),
+        generated_at=str(payload.get("generated_at", "")),
+    )
+
+
+def _list_videos(settings: Settings) -> list[VideoListItem]:
+    root = Path(settings.data_dir)
+    if not root.exists():
+        return []
+    items: list[VideoListItem] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in VIDEO_EXTENSIONS:
+            continue
+        relative = path.relative_to(root).as_posix()
+        stat = path.stat()
+        items.append(
+            VideoListItem(
+                name=path.name,
+                path=relative,
+                size_bytes=stat.st_size,
+                modified_at=datetime.fromtimestamp(
+                    stat.st_mtime, tz=timezone.utc
+                ).isoformat(),
+            )
+        )
+    return items
+
+
+def _resolve_video(settings: Settings, requested: str) -> Path:
+    root = Path(settings.data_dir).resolve()
+    candidate = Path(requested)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    candidate = candidate.resolve()
+    if not candidate.is_relative_to(root):
+        raise HTTPException(
+            status_code=400,
+            detail="La ruta debe estar dentro de DATA_DIR.",
+        )
+    if not candidate.is_file():
+        raise HTTPException(status_code=404, detail="No existe el video indicado.")
+    if candidate.suffix.lower() not in VIDEO_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="Extension de video no soportada.")
+    return candidate
+
+
+def _count_dossiers(settings: Settings) -> int:
+    directory = _dossiers_dir(settings)
+    if not directory.exists():
+        return 0
+    return sum(1 for path in directory.glob("*.json") if path.is_file())
+
+
+# ---------------------------------------------------------------------------
+# Aplicacion
+# ---------------------------------------------------------------------------
+def create_app(
+    settings: Settings | None = None,
+    orchestrator_factory: OrchestratorFactory | None = None,
+) -> FastAPI:
+    app_settings = settings or get_settings()
+    app_settings.ensure_directories()
+    factory = orchestrator_factory or (lambda current: Orchestrator(current))
+
+    origins = [
+        origin.strip()
+        for origin in os.getenv(_ORIGINS_ENV, ",".join(_DEFAULT_ORIGINS)).split(",")
+        if origin.strip()
+    ]
+
+    app = FastAPI(
+        title="Prototipo de clasificacion de desinformacion audiovisual",
+        version=__version__,
+        description="API REST para analisis As-Is/To-Be y expedientes JSON.",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins or list(_DEFAULT_ORIGINS),
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.state.settings = app_settings
+    app.state.orchestrator_factory = factory
+
+    @app.get("/api/health", response_model=HealthResponse)
+    def health(request: Request) -> HealthResponse:
+        current: Settings = request.app.state.settings
+        return HealthResponse(
+            status="ok",
+            version=__version__,
+            device=current.device,
+            resolved_device=current.resolved_device,
+            models_dir=str(current.models_dir),
+            save_dir=str(_dossiers_dir(current)),
+            thresholds=current.thresholds(),
+            dossier_count=_count_dossiers(current),
+            models_configured=bool(
+                (current.vision_manip_model or "").strip()
+                or (current.vision_gen_model or "").strip()
+                or (current.audio_synth_model or "").strip()
+            ),
+        )
+
+    @app.get("/api/videos", response_model=list[VideoListItem])
+    def list_videos(request: Request) -> list[VideoListItem]:
+        return _list_videos(request.app.state.settings)
+
+    @app.post("/api/analyze", response_model=AnalyzeResponse)
+    async def analyze_upload(
+        request: Request,
+        file: UploadFile = File(...),
+        mode: str = Form("both"),
+    ) -> AnalyzeResponse:
+        current: Settings = request.app.state.settings
+        _parse_modes(mode)
+        original = Path(file.filename or "video.mp4").name
+        if Path(original).suffix.lower() not in VIDEO_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail="Extension no soportada. Usa un video mp4, mkv, mov, webm, etc.",
+            )
+        current.uploads_dir.mkdir(parents=True, exist_ok=True)
+        stamp = utc_now().strftime("%Y%m%dT%H%M%S%f")
+        target = current.uploads_dir / f"{stamp}_{safe_slug(original, 120)}"
+        try:
+            with target.open("wb") as handle:
+                while chunk := await file.read(1024 * 1024):
+                    handle.write(chunk)
+        finally:
+            await file.close()
+        response = await run_in_threadpool(
+            _run_analysis,
+            target,
+            mode,
+            current,
+            request.app.state.orchestrator_factory,
+        )
+        return response
+
+    @app.post("/api/analyze/path", response_model=AnalyzeResponse)
+    async def analyze_path(
+        request: Request, payload: AnalyzePathRequest
+    ) -> AnalyzeResponse:
+        current: Settings = request.app.state.settings
+        path = _resolve_video(current, payload.path)
+        return await run_in_threadpool(
+            _run_analysis,
+            path,
+            payload.mode,
+            current,
+            request.app.state.orchestrator_factory,
+        )
+
+    @app.get("/api/dossiers", response_model=list[DossierSummary])
+    def list_dossiers(request: Request) -> list[DossierSummary]:
+        current: Settings = request.app.state.settings
+        directory = _dossiers_dir(current)
+        if not directory.exists():
+            return []
+        summaries: list[DossierSummary] = []
+        for path in directory.glob("*.json"):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(payload, dict):
+                summaries.append(_summary(payload))
+        summaries.sort(key=lambda item: item.generated_at, reverse=True)
+        return summaries
+
+    @app.get("/api/dossiers/{dossier_id}")
+    def get_dossier(request: Request, dossier_id: str) -> dict[str, Any]:
+        current: Settings = request.app.state.settings
+        path = _dossier_path(current, dossier_id)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Expediente no encontrado.")
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status_code=500, detail="El expediente almacenado no es JSON valido."
+            ) from exc
+
+    @app.get("/api/dossiers/{dossier_id}/download")
+    def download_dossier(request: Request, dossier_id: str) -> FileResponse:
+        current: Settings = request.app.state.settings
+        path = _dossier_path(current, dossier_id)
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Expediente no encontrado.")
+        return FileResponse(
+            path,
+            media_type="application/json",
+            filename=f"{dossier_id}.json",
+        )
+
+    return app
+
+
+app = create_app()
+
+
+__all__ = ["app", "create_app"]

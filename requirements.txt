@@ -5,6 +5,11 @@ python-dotenv>=1.0
 PyYAML>=6.0
 numpy>=1.24
 
+# API REST (FastAPI)
+fastapi>=0.110,<1
+uvicorn[standard]>=0.29,<1
+python-multipart>=0.0.9
+
 # Procesamiento de video (rostros, regiones de alerta)
 opencv-python>=4.8
 
@@ -23,3 +28,4 @@ pandas>=2.0
 # Pruebas
 pytest>=7.4
 pytest-cov>=4.1
+httpx>=0.27
