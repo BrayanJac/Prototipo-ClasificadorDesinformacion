@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 
 def test_streamlit_app_renders_without_exceptions():
-    script = Path(__file__).resolve().parents[1] / "src" / "app" / "ui_streamlit.py"
+    script = Path(__file__).resolve().parents[1] / "app" / "ui_streamlit.py"
     app = AppTest.from_file(str(script), default_timeout=30)
     app.run()
 

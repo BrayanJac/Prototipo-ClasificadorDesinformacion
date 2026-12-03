@@ -23,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OUTPUT_DIR=/app/data/outputs \
     UPLOADS_DIR=/app/data/uploads \
     MODELS_DIR=/app/models \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app/backend
 
 # ffmpeg/ffprobe para audio y libsndfile1 para lectura de audio.
 RUN apt-get update \
@@ -39,9 +39,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY requirements.txt README.md ./
-COPY src ./src
+COPY backend ./backend
 COPY config ./config
-COPY tests ./tests
 COPY .env.example ./.env.example
 
 RUN python -m pip install --upgrade pip && \

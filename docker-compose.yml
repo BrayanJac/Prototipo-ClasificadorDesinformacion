@@ -52,7 +52,7 @@ services:
       [
         "streamlit",
         "run",
-        "/app/src/app/ui_streamlit.py",
+        "/app/backend/app/ui_streamlit.py",
         "--server.address=0.0.0.0",
         "--server.port=8501",
         "--server.headless=true"
@@ -73,5 +73,5 @@ services:
       dockerfile: Dockerfile
     image: disinfo-classifier:latest
     entrypoint: ["python"]
-    command: ["-m", "pytest", "-q"]
+    command: ["-m", "pytest", "backend/tests", "-q"]
     shm_size: "1gb"

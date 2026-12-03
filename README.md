@@ -37,7 +37,7 @@ prototipo/
 ├── README.md
 ├── config/
 │   └── thresholds.yaml
-├── src/
+├── backend/
 │   ├── agents/
 │   │   ├── audio_av_agent.py    # S_aud, lip sync, calidad, anomalías
 │   │   ├── base.py
@@ -60,11 +60,11 @@ prototipo/
 │   │   ├── batch.py             # Lote y métricas As-Is vs To-Be
 │   │   ├── builder.py           # AnalysisResult -> Dossier
 │   │   └── exporters.py         # JSON, Markdown, HTML
-│   └── pipeline/
-│       ├── cache.py
-│       ├── ingest.py            # SHA-256 y metadatos
-│       └── preprocess.py        # Fotogramas + audio + caché
-├── tests/
+│   ├── pipeline/
+│   │   ├── cache.py
+│   │   ├── ingest.py            # SHA-256 y metadatos
+│   │   └── preprocess.py        # Fotogramas + audio + caché
+│   └── tests/
 └── data/               # local, NO se versiona
     ├── samples/
     ├── cache/
@@ -76,7 +76,7 @@ prototipo/
 > está en `.gitignore`** y no se sube al repositorio. Cada persona la crea
 > localmente (Docker genera las subcarpetas al iniciar).
 
-`src/` se instala como paquetes de espacio de nombres (PEP 420): **no hay
+`backend/` se instala como paquetes de espacio de nombres (PEP 420): **no hay
 `__init__.py`**. Los imports son absolutos (`from core.schemas import ...`) y el
 punto de entrada es `app.cli:main`.
 
@@ -496,5 +496,5 @@ Salida por video:
 - `.env.example`: todas las variables documentadas.
 - `requirements.txt`: dependencias del proyecto.
 - `scripts/download_models.py`: script para descargar los modelos necesarios.
-- `src/core/taxonomy.py`: definiciones First Draft y compatibilidad.
-- `src/core/rules_engine.py`: implementación R0–R7.
+- `backend/core/taxonomy.py`: definiciones First Draft y compatibilidad.
+- `backend/core/rules_engine.py`: implementación R0–R7.
