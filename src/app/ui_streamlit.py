@@ -157,7 +157,7 @@ def _render_evidence(dossier: Dossier) -> None:
     with tabs[2]:
         st.markdown(
             f"**Idioma:** {text.language or 'n/d'} | **ASR:** {text.asr_backend or 'n/d'} | "
-            f"**LLM/PLN:** {text.llm_backend or 'n/d'} | **Coherencia:** {_fmt(text.coherence_score)}"
+            f"**PLN:** heurístico | **Coherencia:** {_fmt(text.coherence_score)}"
         )
         if text.framing:
             st.markdown(f"**Encuadre:** {text.framing}")
@@ -311,9 +311,8 @@ def _execution_controls(base: Settings) -> dict[str, Any]:
         sample_fps = st.slider("SAMPLE_FPS", 0.25, 5.0, float(base.sample_fps), 0.25)
         max_frames = st.slider("MAX_FRAMES", 8, 300, int(base.max_frames), 4)
         vision_frames = st.slider("VISION_MAX_FRAMES", 1, 32, int(base.vision_max_frames), 1)
-        max_claims = st.slider("MAX_CLAIMS", 1, 5, int(base.max_claims), 1)
+        max_claims = st.slider("MAX_CLAIMS", 1, 10, int(base.max_claims), 1)
         whisper_model = st.text_input("WHISPER_MODEL", value=base.whisper_model)
-        llm_model = st.text_input("LLM_MODEL", value=base.llm_model)
     return {
         "device": device,
         "enable_external_factcheck": external,
@@ -322,7 +321,6 @@ def _execution_controls(base: Settings) -> dict[str, Any]:
         "vision_max_frames": vision_frames,
         "max_claims": max_claims,
         "whisper_model": whisper_model,
-        "llm_model": llm_model,
     }
 
 

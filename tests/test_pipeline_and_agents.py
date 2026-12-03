@@ -26,27 +26,27 @@ from pipeline.ingest import ingest_video
 from pipeline.preprocess import preprocess_video
 
 
-def test_ingest_computes_sha_and_warns_about_extension(mock_settings, video_factory):
+def test_ingest_computes_sha_and_warns_about_extension(isolated_settings, video_factory):
     path = video_factory("nota.txt", b"texto plano")
-    result = ingest_video(path, mock_settings)
+    result = ingest_video(path, isolated_settings)
     expected = hashlib.sha256(b"texto plano").hexdigest()
     assert result.media.sha256 == expected
     assert result.media.size_bytes == 11
     assert any("no esta en la lista" in warning for warning in result.warnings)
 
 
-def test_preprocess_uses_cache_for_same_parameters(mock_settings, video_factory):
+def test_preprocess_uses_cache_for_same_parameters(isolated_settings, video_factory):
     path = video_factory("cache_demo.mp4", b"cache-bytes")
-    ingest = ingest_video(path, mock_settings)
-    first = preprocess_video(ingest, mock_settings)
-    second = preprocess_video(ingest, mock_settings)
+    ingest = ingest_video(path, isolated_settings)
+    first = preprocess_video(ingest, isolated_settings)
+    second = preprocess_video(ingest, isolated_settings)
     assert first.from_cache is False
     assert second.from_cache is True
     assert first.backends == second.backends
     assert first.frames == second.frames
 
 
-def test_mock_agents_are_deterministic(mock_settings):
+def test_agents_degrade_without_evidence(isolated_settings):
     media = MediaMetadata(
         filename="voice_clone_demo.mp4",
         sha256=hashlib.sha256(b"agent-demo").hexdigest(),
@@ -55,25 +55,25 @@ def test_mock_agents_are_deterministic(mock_settings):
     context = AgentContext(
         media=media,
         preprocess=PreprocessResult(),
-        settings=mock_settings,
+        settings=isolated_settings,
     )
 
-    first = VisionAgent().execute(context)
-    second = VisionAgent().execute(context)
-    assert first.evidence.model_dump() == second.evidence.model_dump()
-    assert first.report.status == AgentStatus.OK
-    assert first.evidence.backend == ModelBackend.MOCK
+    vision = VisionAgent().execute(context)
+    assert vision.report.status == AgentStatus.DEGRADED
+    assert vision.evidence.backend == ModelBackend.NONE
+    assert vision.evidence.s_gen is None
 
     audio = AudioAVAgent().execute(context)
-    assert audio.evidence.s_aud is not None
-    assert audio.evidence.s_aud >= 0.75
+    assert audio.report.status == AgentStatus.DEGRADED
+    assert audio.evidence.s_aud is None
+    assert audio.evidence.speech_detected is False
 
     text = TextPLNAgent().execute(context)
-    assert text.evidence.mock is True
-    assert 1 <= len(text.evidence.claims) <= mock_settings.max_claims
+    assert text.report.status == AgentStatus.SKIPPED
+    assert text.evidence.claims == []
 
 
-def test_audio_agent_degrades_without_crashing_on_empty_audio(mock_settings, tmp_path):
+def test_audio_agent_degrades_without_crashing_on_empty_audio(isolated_settings, tmp_path):
     audio_path = tmp_path / "vacio.wav"
     audio_path.write_bytes(b"")
     media = MediaMetadata(
@@ -86,7 +86,7 @@ def test_audio_agent_degrades_without_crashing_on_empty_audio(mock_settings, tmp
         preprocess=PreprocessResult(
             audio=AudioArtifact(path=str(audio_path), sample_rate=16000)
         ),
-        settings=mock_settings.with_overrides(use_mock_models=False),
+        settings=isolated_settings,
     )
 
     run = AudioAVAgent().execute(context)
@@ -95,9 +95,18 @@ def test_audio_agent_degrades_without_crashing_on_empty_audio(mock_settings, tmp
     assert run.evidence.s_aud is None
 
 
-def test_orchestrator_compare_exposes_thesis_divergence(mock_settings, video_factory):
+def test_orchestrator_compare_exposes_thesis_divergence(
+    static_orchestrator, video_factory
+):
     path = video_factory("synthetic_deepfake.mp4", b"r3-combined")
-    results = Orchestrator(mock_settings).compare(str(path))
+    vision = VisionEvidence(
+        s_gen=0.92,
+        s_man=0.90,
+        face_coverage=0.85,
+        real_scene=False,
+        frames_analyzed=8,
+    )
+    results = static_orchestrator(vision=vision).compare(str(path))
 
     as_is = results[Mode.AS_IS]
     to_be = results[Mode.TO_BE]
@@ -112,16 +121,13 @@ def test_orchestrator_compare_exposes_thesis_divergence(mock_settings, video_fac
     assert to_be.classification.category == FirstDraftCategory.FABRICATED
     assert to_be.classification.compatibility_adjustment == FirstDraftCategory.MANIPULATED
 
-    assert as_is.mock is True
-    assert to_be.mock is True
-    assert as_is.requires_human_review is True
     assert to_be.evidence.external.status == ExternalFactStatus.DISABLED
     assert to_be.evidence.external.disabled is True
 
 
-def test_orchestrator_r0_for_missing_face_and_audio(mock_settings, video_factory):
+def test_orchestrator_r0_for_missing_face_and_audio(isolated_settings, video_factory):
     path = video_factory("noface_noaudio.mp4", b"empty-evidence")
-    results = Orchestrator(mock_settings).analyze(
+    results = Orchestrator(isolated_settings).analyze(
         str(path), [Mode.AS_IS, Mode.TO_BE]
     )
     to_be = results[Mode.TO_BE]
@@ -132,7 +138,7 @@ def test_orchestrator_r0_for_missing_face_and_audio(mock_settings, video_factory
     assert to_be.confidence <= 0.50
 
 
-def test_agent_failure_is_isolated(mock_settings, video_factory):
+def test_agent_failure_is_isolated(isolated_settings, video_factory):
     class BrokenVision(BaseAgent):
         name = "vision"
 
@@ -146,7 +152,7 @@ def test_agent_failure_is_isolated(mock_settings, video_factory):
             )
 
     path = video_factory("organic_demo.mp4", b"failure-isolation")
-    orchestrator = Orchestrator(mock_settings, vision=BrokenVision())
+    orchestrator = Orchestrator(isolated_settings, vision=BrokenVision())
     result = orchestrator.analyze_one(str(path), Mode.TO_BE)
     assert result.agent_status["vision"] == AgentStatus.FAILED
     assert any("fallo simulado" in warning for warning in result.warnings)

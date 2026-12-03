@@ -215,7 +215,6 @@ def lookup_external_evidence(
     cache_key = store.key(
         "external-v1",
         "es",
-        settings.llm_model,
         queries,
     )
     cached = store.read_json(cache_key, ttl_hours=settings.external_cache_ttl_hours)

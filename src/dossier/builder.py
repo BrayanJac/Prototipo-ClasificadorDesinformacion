@@ -14,19 +14,12 @@ from core.schemas import (
 from core.utils import safe_slug
 
 
-def config_snapshot(settings: Settings, *, mock_data: bool = False) -> ConfigSnapshot:
+def config_snapshot(settings: Settings) -> ConfigSnapshot:
     return ConfigSnapshot(
         device=settings.device,
         resolved_device=settings.resolved_device,
-        mock_models=settings.use_mock_models,
-        mock_data=mock_data or settings.use_mock_models,
         thresholds=settings.thresholds(),
         models=settings.models(),
-        llm={
-            "provider": settings.llm_provider,
-            "base_url": settings.ollama_base_url,
-            "model": settings.llm_model,
-        },
         paths={
             "data": str(settings.data_dir),
             "cache": str(settings.cache_dir),
@@ -80,11 +73,6 @@ def build_dossier(result: AnalysisResult, settings: Settings) -> Dossier:
             "As-Is no calcula hibridacion tecnologica; por diseño puede asignar "
             "categorias que presuponen una base real sin verificarla."
         )
-    if result.mock:
-        limitations.append(
-            "El expediente contiene datos simulados (USE_MOCK_MODELS o evidencia mock); "
-            "no debe usarse como resultado forense."
-        )
     backends = {
         result.evidence.vision.backend,
         result.evidence.audio.backend,
@@ -96,7 +84,7 @@ def build_dossier(result: AnalysisResult, settings: Settings) -> Dossier:
         )
     if result.evidence.external.disabled:
         limitations.append(
-            "La verificacion externa estuvo deshabilitada (modo mock o configuracion)."
+            "La verificacion externa estuvo deshabilitada (configuracion)."
         )
     if result.evidence.external.status.value in {"error", "not_found"}:
         limitations.append(
@@ -132,9 +120,8 @@ def build_dossier(result: AnalysisResult, settings: Settings) -> Dossier:
         agent_status=result.agent_status,
         warnings=warnings,
         limitations=limitations,
-        config=config_snapshot(settings, mock_data=result.mock),
+        config=config_snapshot(settings),
         timings=result.timings,
-        mock=result.mock,
     )
 
 

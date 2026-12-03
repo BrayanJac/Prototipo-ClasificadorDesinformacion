@@ -22,7 +22,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CACHE_DIR=/app/data/cache \
     OUTPUT_DIR=/app/data/outputs \
     UPLOADS_DIR=/app/data/uploads \
-    MODELS_DIR=/app/models
+    MODELS_DIR=/app/models \
+    PYTHONPATH=/app/src
 
 # ffmpeg/ffprobe para audio y libsndfile1 para lectura de audio.
 RUN apt-get update \
@@ -53,5 +54,5 @@ EXPOSE 8501
 # El comando por defecto verifica el entorno. Ejemplos:
 #   docker compose run --rm cli analyze /app/data/samples/video.mp4 --mode both
 #   docker compose run --rm cli batch /app/data/samples --recursive
-ENTRYPOINT ["disinfo"]
+ENTRYPOINT ["python", "-m", "app.cli"]
 CMD ["doctor"]

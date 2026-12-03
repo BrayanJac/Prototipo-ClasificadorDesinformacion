@@ -19,8 +19,8 @@ def _settings(tmp_path, **overrides):
         "cache_dir": data / "cache",
         "output_dir": data / "outputs",
         "uploads_dir": data / "uploads",
+        "models_dir": data / "models",
         "thresholds_file": tmp_path / "config" / "thresholds.yaml",
-        "use_mock_models": True,
         "device": "cpu",
         "enable_external_factcheck": False,
         "ffmpeg_binary": "__ffmpeg_missing__",
@@ -89,14 +89,13 @@ def test_invalid_threshold_order_is_rejected(tmp_path):
         _settings(tmp_path, tau_medio=0.80, tau_alto=0.70)
 
 
-def test_with_overrides_preserves_root_and_paths(mock_settings):
-    updated = mock_settings.with_overrides(tau_medio=0.50, max_frames=32)
-    assert updated.project_root == mock_settings.project_root
-    assert updated.data_dir == mock_settings.data_dir
-    assert updated.cache_dir == mock_settings.cache_dir
+def test_with_overrides_preserves_root_and_paths(isolated_settings):
+    updated = isolated_settings.with_overrides(tau_medio=0.50, max_frames=32)
+    assert updated.project_root == isolated_settings.project_root
+    assert updated.data_dir == isolated_settings.data_dir
+    assert updated.cache_dir == isolated_settings.cache_dir
     assert updated.tau_medio == 0.50
     assert updated.max_frames == 32
-    assert updated.use_mock_models is True
 
 
 def _prepare_cli_env(monkeypatch, tmp_path):
@@ -105,14 +104,13 @@ def _prepare_cli_env(monkeypatch, tmp_path):
     monkeypatch.setenv("CACHE_DIR", str(tmp_path / "data" / "cache"))
     monkeypatch.setenv("OUTPUT_DIR", str(tmp_path / "data" / "outputs"))
     monkeypatch.setenv("UPLOADS_DIR", str(tmp_path / "data" / "uploads"))
-    monkeypatch.setenv("USE_MOCK_MODELS", "true")
     monkeypatch.setenv("DEVICE", "cpu")
     monkeypatch.setenv("ENABLE_EXTERNAL_FACTCHECK", "false")
 
 
 def test_cli_doctor_json(monkeypatch, tmp_path, capsys):
     _prepare_cli_env(monkeypatch, tmp_path)
-    code = main(["doctor", "--json", "--mock", "--device", "cpu"])
+    code = main(["doctor", "--json", "--device", "cpu"])
     assert code in {0, 1}
     payload = json.loads(capsys.readouterr().out)
     assert "checks" in payload
@@ -130,7 +128,6 @@ def test_cli_analyze_both_modes(monkeypatch, tmp_path, video_factory, capsys):
             str(video),
             "--mode",
             "both",
-            "--mock",
             "--device",
             "cpu",
             "--no-export",
@@ -140,8 +137,9 @@ def test_cli_analyze_both_modes(monkeypatch, tmp_path, video_factory, capsys):
     output = capsys.readouterr().out
     assert "Modo: As-Is" in output
     assert "Modo: To-Be" in output
-    assert "Contenido fabricado" in output
-    assert "ADVERTENCIA : expediente mock" in output
+    assert "Regla       : R0" in output
+    assert "Hibridacion : inconclusive" in output
+    assert "mock" not in output.lower()
 
 
 def test_cli_fail_on_review(monkeypatch, tmp_path, video_factory):
@@ -153,7 +151,6 @@ def test_cli_fail_on_review(monkeypatch, tmp_path, video_factory):
             str(video),
             "--mode",
             "to-be",
-            "--mock",
             "--device",
             "cpu",
             "--no-export",

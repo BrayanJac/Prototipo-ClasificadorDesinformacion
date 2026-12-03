@@ -247,7 +247,7 @@ def dossier_to_markdown(dossier: Dossier) -> str:
             [
                 ["Idioma", text.language or "n/d"],
                 ["ASR", text.asr_backend or "n/d"],
-                ["LLM/PLN", text.llm_backend or "n/d"],
+                ["PLN", "Heurístico"],
                 ["Encuadre", text.framing or "n/d"],
                 ["Coherencia", _fmt(text.coherence_score)],
                 ["Banderas", _flags_text(dossier)],
@@ -326,7 +326,6 @@ def dossier_to_markdown(dossier: Dossier) -> str:
                 ["Modelo S_man", dossier.config.models.get("vision_manip")],
                 ["Modelo S_gen", dossier.config.models.get("vision_gen")],
                 ["Modelo S_aud", dossier.config.models.get("audio_synth")],
-                ["LLM", f"{dossier.config.llm.get('provider')}:{dossier.config.llm.get('model')}"],
                 *[[f"Umbral {key}", value] for key, value in dossier.config.thresholds.items()],
             ],
         )
@@ -532,7 +531,7 @@ def dossier_to_html(dossier: Dossier) -> str:
             [
                 ["Idioma", text.language or "n/d"],
                 ["ASR", text.asr_backend or "n/d"],
-                ["LLM/PLN", text.llm_backend or "n/d"],
+                ["PLN", "Heurístico"],
                 ["Encuadre", text.framing or "n/d"],
                 ["Coherencia", _fmt(text.coherence_score)],
                 ["Banderas", _flags_text(dossier)],
@@ -615,7 +614,6 @@ def dossier_to_html(dossier: Dossier) -> str:
         ["Modelo S_man", dossier.config.models.get("vision_manip")],
         ["Modelo S_gen", dossier.config.models.get("vision_gen")],
         ["Modelo S_aud", dossier.config.models.get("audio_synth")],
-        ["LLM", f"{dossier.config.llm.get('provider')}:{dossier.config.llm.get('model')}"],
     ]
     config_rows.extend(
         [f"Umbral {key}", value] for key, value in dossier.config.thresholds.items()

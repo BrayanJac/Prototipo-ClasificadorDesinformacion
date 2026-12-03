@@ -107,7 +107,6 @@ def _mode_metrics(
         if dossier.video.duration_seconds is not None
     ]
     reviews = sum(1 for dossier in dossiers if dossier.requires_human_review)
-    mocks = sum(1 for dossier in dossiers if dossier.mock)
     return ModeMetrics(
         mode=mode,
         total=total,
@@ -116,7 +115,6 @@ def _mode_metrics(
         mean_confidence=_mean(confidences),
         median_confidence=_median(confidences),
         human_review_rate=_rate(reviews, completed),
-        mock_rate=_rate(mocks, completed),
         category_distribution=dict(sorted(categories.items())),
         hybridization_distribution=dict(sorted(hybridizations.items())),
         rule_distribution=dict(sorted(rules.items())),
@@ -223,7 +221,6 @@ def _metrics_summary(metrics: BatchMetrics) -> str:
             _pct(as_is.human_review_rate),
             _pct(to_be.human_review_rate),
         ],
-        ["Tasa de expedientes mock", _pct(as_is.mock_rate), _pct(to_be.mock_rate)],
         ["Duracion media (s)", _num(as_is.mean_duration_seconds), _num(to_be.mean_duration_seconds)],
     ]
     lines = [
@@ -293,8 +290,6 @@ def _metrics_summary(metrics: BatchMetrics) -> str:
             "To-Be restrinja categorias incompatibles con la hibridacion detectada.",
             "- La diferencia de revisiones es informativa; un valor positivo indica que "
             "To-Be exige mas revision humana en este lote.",
-            "- Los resultados mock (`mock=true`) son simulados y no constituyen evidencia "
-            "forense.",
             "",
         ]
     )

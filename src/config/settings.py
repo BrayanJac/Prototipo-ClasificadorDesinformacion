@@ -90,7 +90,6 @@ class Settings(BaseSettings):
     # ---- Modo y hardware ---------------------------------------------------
     default_mode: Mode = Mode.TO_BE
     device: Literal["auto", "cuda", "mps", "cpu"] = "auto"
-    use_mock_models: bool = False
 
     # ---- Modelos y preprocesamiento ---------------------------------------
     whisper_model: str = "large-v3"
@@ -105,7 +104,6 @@ class Settings(BaseSettings):
     audio_synth_model: str = ""
     allow_heuristic_fallback: bool = True
     max_claims: int = Field(default=2, ge=1, le=10)
-    enable_llm_claims: bool = True
 
     # ---- Umbrales ----------------------------------------------------------
     tau_medio: float = Field(default=0.45, ge=0, le=1)
@@ -122,28 +120,17 @@ class Settings(BaseSettings):
     cache_dir: Path = Path("./data/cache")
     output_dir: Path = Path("./data/outputs")
     uploads_dir: Path = Path("./data/uploads")
-
-    # ---- LLM ---------------------------------------------------------------
-    llm_provider: Literal["ollama", "openai_compatible", "none"] = "ollama"
-    ollama_base_url: str = "http://localhost:11434"
-    llm_model: str = "qwen2.5:7b"
-    llm_timeout_seconds: float = Field(default=60, gt=0)
-    llm_temperature: float = Field(default=0.1, ge=0, le=2)
+    models_dir: Path = Path("./models")
 
     # ---- Verificacion externa ---------------------------------------------
-    enable_external_factcheck: bool = True
+    enable_external_factcheck: bool = False
     google_factcheck_api_key: SecretStr = SecretStr("")
-    wikipedia_lang: str = "es"
-    wikipedia_user_agent: str = (
-        "TesisFirstDraftBot/1.0 (contacto@espe.edu.ec)"
-    )
     external_timeout_seconds: float = Field(default=10, gt=0)
     external_cache_ttl_hours: float = Field(default=168, ge=0)
     external_max_claims: int = Field(default=2, ge=1, le=10)
 
     # ---- Operacion ---------------------------------------------------------
     agent_timeout_seconds: float = Field(default=600, gt=0)
-    mock_random_seed: int = 42
     dossier_schema_version: str = "1.0"
     ffmpeg_binary: str = "ffmpeg"
     ffprobe_binary: str = "ffprobe"
@@ -169,30 +156,10 @@ class Settings(BaseSettings):
             raise ValueError("DEVICE debe ser auto, cuda, mps o cpu")
         return text
 
-    @field_validator("llm_provider", mode="before")
-    @classmethod
-    def _normalize_provider(cls, value: Any) -> Any:
-        text = str(value).strip().lower()
-        if text in {"openai", "openai-compatible", "openai_compatible"}:
-            return "openai_compatible"
-        if text in {"", "off", "disabled", "none"}:
-            return "none"
-        if text != "ollama":
-            raise ValueError("LLM_PROVIDER debe ser ollama, openai_compatible o none")
-        return text
-
     @field_validator("log_level")
     @classmethod
     def _normalize_log_level(cls, value: str) -> str:
         return value.strip().upper()
-
-    @field_validator("wikipedia_lang")
-    @classmethod
-    def _normalize_lang(cls, value: str) -> str:
-        text = value.strip().lower()
-        if not text or len(text) > 12:
-            raise ValueError("WIKIPEDIA_LANG invalido")
-        return text
 
     @model_validator(mode="after")
     def _validate_ranges(self) -> "Settings":
@@ -209,11 +176,18 @@ class Settings(BaseSettings):
 
         root = Path(self.project_root).expanduser().resolve()
         object.__setattr__(self, "project_root", root)
-        for field_name in ("data_dir", "cache_dir", "output_dir", "uploads_dir", "thresholds_file"):
+        for field_name in ("data_dir", "cache_dir", "output_dir", "uploads_dir", "thresholds_file", "models_dir"):
             value = Path(getattr(self, field_name)).expanduser()
             if not value.is_absolute():
                 value = (root / value).resolve()
             object.__setattr__(self, field_name, value)
+
+        # Configurar cache de HuggingFace para usar models_dir
+        hf_cache = self.models_dir / "huggingface_cache"
+        hf_cache.mkdir(parents=True, exist_ok=True)
+        os.environ.setdefault("HF_HOME", str(hf_cache))
+        os.environ.setdefault("TRANSFORMERS_CACHE", str(hf_cache))
+        os.environ.setdefault("HF_HUB_CACHE", str(hf_cache / "hub"))
 
         self._apply_thresholds_yaml()
 
@@ -259,10 +233,6 @@ class Settings(BaseSettings):
 
     # ---- Propiedades -------------------------------------------------------
     @property
-    def is_mock(self) -> bool:
-        return bool(self.use_mock_models)
-
-    @property
     def google_api_key(self) -> str | None:
         value = self.google_factcheck_api_key.get_secret_value().strip()
         return value or None
@@ -276,7 +246,7 @@ class Settings(BaseSettings):
         return resolve_device(self.device)[1]
 
     def ensure_directories(self) -> None:
-        for path in (self.data_dir, self.cache_dir, self.output_dir, self.uploads_dir):
+        for path in (self.data_dir, self.cache_dir, self.output_dir, self.uploads_dir, self.models_dir):
             Path(path).mkdir(parents=True, exist_ok=True)
 
     def thresholds(self) -> dict[str, float]:
@@ -303,13 +273,10 @@ class Settings(BaseSettings):
             "thresholds": self.thresholds(),
             "device": self.device,
             "resolved_device": self.resolved_device,
-            "mock_models": self.use_mock_models,
             "models": self.models(),
             "sample_fps": self.sample_fps,
             "max_frames": self.max_frames,
             "audio_sample_rate": self.audio_sample_rate,
-            "llm_provider": self.llm_provider,
-            "llm_model": self.llm_model,
         }
         return stable_hash(payload)[:16]
 
@@ -321,7 +288,6 @@ class Settings(BaseSettings):
             "device": self.device,
             "resolved_device": self.resolved_device,
             "device_reason": self.device_reason,
-            "use_mock_models": self.use_mock_models,
             "thresholds": self.thresholds(),
             "models": self.models(),
             "paths": {
@@ -330,21 +296,16 @@ class Settings(BaseSettings):
                 "outputs": str(self.output_dir),
                 "uploads": str(self.uploads_dir),
                 "thresholds": str(self.thresholds_file),
+                "models": str(self.models_dir),
             },
             "preprocess": {
                 "sample_fps": self.sample_fps,
                 "max_frames": self.max_frames,
                 "audio_sample_rate": self.audio_sample_rate,
             },
-            "llm": {
-                "provider": self.llm_provider,
-                "base_url": self.ollama_base_url,
-                "model": self.llm_model,
-            },
             "external": {
                 "enabled": self.enable_external_factcheck,
                 "google_api_key": "***" if api_key else None,
-                "wikipedia_lang": self.wikipedia_lang,
             },
             "config_fingerprint": self.config_fingerprint(),
         }

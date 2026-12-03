@@ -102,14 +102,6 @@ class Orchestrator:
         )
         statuses = {name: run.report.status for name, run in runs.items()}
 
-        mock = bool(self.settings.use_mock_models) or any(
-            bool(getattr(run.evidence, "mock", False)) for run in runs.values()
-        )
-        if mock:
-            warnings.append(
-                "MODO MOCK activo: las puntuaciones son simuladas y no son evidencia forense."
-            )
-
         rule_signals = self._rule_signals(evidence)
         threshold_watch = Stopwatch()
         threshold = thresholds_from_settings(self.settings)
@@ -149,7 +141,6 @@ class Orchestrator:
                 rule=rule_decision if mode == Mode.TO_BE else None,
                 statuses=statuses,
                 external=external,
-                mock=mock,
                 settings=self.settings,
             )
             timings = AnalysisTimings(
@@ -175,7 +166,6 @@ class Orchestrator:
                 agent_status=statuses,
                 warnings=_dedupe(warnings),
                 timings=timings,
-                mock=mock,
                 config_fingerprint=fingerprint,
             )
         return results
@@ -294,7 +284,6 @@ def _final_confidence_and_review(
     rule: Any,
     statuses: dict[str, AgentStatus],
     external: ExternalEvidence,
-    mock: bool,
     settings: Settings,
 ) -> tuple[float, bool]:
     if mode == Mode.TO_BE and rule is not None:
@@ -310,7 +299,7 @@ def _final_confidence_and_review(
         for status in statuses.values()
     )
     skipped = any(status == AgentStatus.SKIPPED for status in statuses.values())
-    review = review or degraded or skipped or mock
+    review = review or degraded or skipped
     if external.status == ExternalFactStatus.ERROR:
         review = True
     return confidence, review

@@ -225,7 +225,6 @@ class TextEvidence(BaseSchema):
     coherence_score: float | None = Field(default=None, ge=0, le=1)
     flags: dict[str, bool] = Field(default_factory=dict)
     entities: list[str] = Field(default_factory=list)
-    llm_backend: str | None = None
     asr_backend: str | None = None
     notes: list[str] = Field(default_factory=list)
 
@@ -349,7 +348,6 @@ class ConfigSnapshot(BaseSchema):
     resolved_device: str
     thresholds: dict[str, float] = Field(default_factory=dict)
     models: dict[str, str | None] = Field(default_factory=dict)
-    llm: dict[str, str | None] = Field(default_factory=dict)
     paths: dict[str, str] = Field(default_factory=dict)
     external_factcheck: bool = True
     sample_fps: float = 1.5

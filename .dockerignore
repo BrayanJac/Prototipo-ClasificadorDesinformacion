@@ -9,6 +9,8 @@ __pycache__
 .mypy_cache
 .coverage
 htmlcov
+*.egg-info
+*.egg
 data/cache
 data/outputs
 data/uploads

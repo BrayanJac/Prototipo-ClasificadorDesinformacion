@@ -5,8 +5,7 @@ Modelos objetivo (configurables):
 - generacion visual global (Swin / ViT / detectores GAN-difusion).
 
 Si los pesos no estan configurados o fallan, se calcula una linea base
-heuristicamente y el agente se marca ``degraded``. El modo mock es determinista
-y nunca descarga pesos.
+heuristicamente y el agente se marca ``degraded``.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from typing import Any
 import numpy as np
 
 from agents.base import AgentContext, BaseAgent
-from agents.mock_utils import filename_profile, mock_regions, rng_for, uniform
 from core.schemas import AgentStatus, AlertRegion, ModelBackend, VisionEvidence
 from core.utils import clamp
 
@@ -46,8 +44,6 @@ class VisionAgent(BaseAgent):
     def _run(
         self, context: AgentContext
     ) -> tuple[VisionEvidence, AgentStatus, list[str], str | None]:
-        if context.settings.use_mock_models:
-            return self._mock(context), AgentStatus.OK, [], None
         if not context.preprocess.frames:
             return (
                 VisionEvidence(
@@ -61,70 +57,6 @@ class VisionAgent(BaseAgent):
 
         heuristic, status, warnings = self._analyze(context)
         return heuristic, status, warnings, None
-
-    # ------------------------------------------------------------------ mock
-    def _mock(self, context: AgentContext) -> VisionEvidence:
-        profile = filename_profile(context.media.filename)
-        rng = rng_for(context.sha256, self.name, context.settings.mock_random_seed)
-
-        if profile["no_face"]:
-            face_coverage = 0.0
-            s_man = 0.0
-        else:
-            face_coverage = uniform(rng, 0.55, 0.94)
-            if profile["manipulation"]:
-                s_man = uniform(rng, 0.78, 0.96)
-            elif profile["organic"]:
-                s_man = uniform(rng, 0.03, 0.18)
-            else:
-                s_man = uniform(rng, 0.04, 0.24)
-
-        if profile["synthetic"]:
-            s_gen = uniform(rng, 0.78, 0.96)
-            if not profile["manipulation"]:
-                s_man = uniform(rng, 0.03, 0.16)
-        elif profile["manipulation"]:
-            s_gen = uniform(rng, 0.18, 0.38)
-        elif profile["organic"]:
-            s_gen = uniform(rng, 0.03, 0.20)
-        else:
-            s_gen = uniform(rng, 0.05, 0.28)
-
-        static_generated = bool(
-            profile["synthetic"] and rng.random() < 0.6 and not profile["organic"]
-        )
-        real_scene = not profile["synthetic"] and s_gen < context.settings.tau_medio
-
-        regions: list[AlertRegion] = []
-        timestamp = context.preprocess.frames[0].timestamp if context.preprocess.frames else 0.0
-        if s_man >= 0.55:
-            regions.extend(
-                mock_regions(rng, rng.randint(2, 4), "facial_inconsistency", timestamp)
-            )
-        if s_gen >= 0.55:
-            regions.extend(
-                mock_regions(rng, rng.randint(2, 4), "generation_artifact", timestamp)
-            )
-        if regions and len(regions) > 8:
-            regions = sorted(regions, key=lambda item: item.score, reverse=True)[:8]
-
-        return VisionEvidence(
-            s_man=s_man,
-            s_gen=s_gen,
-            face_coverage=face_coverage,
-            real_scene=real_scene,
-            scene_is_static_generated=static_generated,
-            alert_regions=regions,
-            backend=ModelBackend.MOCK,
-            model_manip=context.settings.vision_manip_model or None,
-            model_gen=context.settings.vision_gen_model or None,
-            frames_analyzed=len(context.preprocess.frames),
-            mock=True,
-            notes=[
-                "MODO MOCK: puntuaciones simuladas de forma determinista; "
-                "no constituyen evidencia forense."
-            ],
-        )
 
     # ---------------------------------------------------------------- real
     def _analyze(
@@ -253,7 +185,6 @@ class VisionAgent(BaseAgent):
                 model_manip=manip_model or None,
                 model_gen=gen_model or None,
                 frames_analyzed=len(loaded),
-                mock=False,
                 notes=notes,
             ),
             status,

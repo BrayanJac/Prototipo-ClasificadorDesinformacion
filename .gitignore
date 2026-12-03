@@ -35,4 +35,5 @@ models/
 Thumbs.db
 .idea/
 .vscode/
+.opencode/
 *.log

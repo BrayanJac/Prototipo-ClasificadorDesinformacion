@@ -168,10 +168,7 @@ class TextPLNAgent(BaseAgent):
         entities = _extract_entities(transcript)
         status = AgentStatus.DEGRADED
 
-        # Extracción heurística de afirmaciones (sin LLM)
-        warnings.append(
-            "Extracción de afirmaciones heurística (sin LLM)."
-        )
+        warnings.append("Extracción de afirmaciones heurística.")
 
         if not claims:
             claims = _heuristic_claims(
@@ -200,7 +197,6 @@ class TextPLNAgent(BaseAgent):
                 coherence_score=coherence,
                 flags=flags,
                 entities=entities[:20],
-                llm_backend=None,
                 asr_backend=asr_backend,
                 notes=[
                     "Afirmaciones verificables limitadas a "

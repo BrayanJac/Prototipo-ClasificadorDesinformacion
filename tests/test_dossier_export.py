@@ -6,8 +6,7 @@ import json
 
 import pytest
 
-from agents.orchestrator import Orchestrator
-from core.schemas import Mode
+from core.schemas import FirstDraftCategory, Hybridization, Mode
 from dossier.batch import discover_videos, run_batch
 from dossier.builder import build_dossier
 from dossier.exporters import (
@@ -18,21 +17,23 @@ from dossier.exporters import (
 )
 
 
-def _dossier(mock_settings, path):
-    results = Orchestrator(mock_settings).compare(str(path))
-    return build_dossier(results[Mode.TO_BE], mock_settings)
+def _dossier(static_orchestrator, settings, path):
+    results = static_orchestrator().compare(str(path))
+    return build_dossier(results[Mode.TO_BE], settings)
 
 
-def test_build_and_export_dossier(mock_settings, video_factory, tmp_path):
+def test_build_and_export_dossier(
+    isolated_settings, static_orchestrator, video_factory, tmp_path
+):
     path = video_factory("synthetic_demo.mp4", b"dossier-demo")
-    dossier = _dossier(mock_settings, path)
+    results = static_orchestrator().compare(str(path))
+    dossier = build_dossier(results[Mode.TO_BE], isolated_settings)
 
     assert dossier.sha256 == dossier.video.sha256
     assert dossier.mode == Mode.TO_BE
     assert dossier.rule_id.value == "R2"
-    assert dossier.hybridization is not None
-    assert dossier.config.mock_models is True
-    assert dossier.mock is True
+    assert dossier.hybridization == Hybridization.SYNTHETIC
+    assert dossier.category == FirstDraftCategory.FABRICATED
 
     outputs = write_dossier(dossier, tmp_path / "exports")
     assert set(outputs) == {"json", "md", "html"}
@@ -55,7 +56,8 @@ def test_build_and_export_dossier(mock_settings, video_factory, tmp_path):
     ):
         assert key in payload
     assert payload["sha256"] == dossier.video.sha256
-    assert payload["mock"] is True
+    assert "mock" not in payload
+    assert "mock_models" not in payload["config"]
 
     markdown = outputs["md"].read_text(encoding="utf-8")
     assert "# Expediente de Verificación" in markdown
@@ -68,9 +70,11 @@ def test_build_and_export_dossier(mock_settings, video_factory, tmp_path):
     assert "Expediente de Verificación" in html
 
 
-def test_html_escapes_untrusted_transcript(mock_settings, video_factory):
+def test_html_escapes_untrusted_transcript(
+    isolated_settings, static_orchestrator, video_factory
+):
     path = video_factory("organic_demo.mp4", b"escape-demo")
-    dossier = _dossier(mock_settings, path)
+    dossier = _dossier(static_orchestrator, isolated_settings, path)
     payload = '<script>alert("xss")</script>'
     dossier.evidence.text.transcript = payload
 
@@ -79,9 +83,11 @@ def test_html_escapes_untrusted_transcript(mock_settings, video_factory):
     assert "&lt;script&gt;" in html
 
 
-def test_json_and_markdown_are_self_contained(mock_settings, video_factory):
+def test_json_and_markdown_are_self_contained(
+    isolated_settings, static_orchestrator, video_factory
+):
     path = video_factory("deepfake_face.mp4", b"json-md-demo")
-    dossier = _dossier(mock_settings, path)
+    dossier = _dossier(static_orchestrator, isolated_settings, path)
     payload = json.loads(dossier_to_json(dossier))
     assert payload["video"]["filename"] == "deepfake_face.mp4"
     markdown = dossier_to_markdown(dossier)
@@ -89,7 +95,9 @@ def test_json_and_markdown_are_self_contained(mock_settings, video_factory):
     assert "To-Be" in markdown
 
 
-def test_batch_metrics_compare_modes(mock_settings, video_factory, tmp_path):
+def test_batch_metrics_compare_modes(
+    isolated_settings, static_orchestrator, video_factory, tmp_path
+):
     batch_input = tmp_path / "lote"
     batch_input.mkdir()
     video_factory("lote/synthetic_deepfake.mp4", b"a")
@@ -101,8 +109,9 @@ def test_batch_metrics_compare_modes(mock_settings, video_factory, tmp_path):
 
     batch = run_batch(
         batch_input,
-        mock_settings,
+        isolated_settings,
         output_dir=tmp_path / "salida_lote",
+        orchestrator=static_orchestrator(),
     )
     metrics = batch.metrics
     assert metrics.total_videos == 3
@@ -110,8 +119,8 @@ def test_batch_metrics_compare_modes(mock_settings, video_factory, tmp_path):
     assert metrics.failed == 0
     assert metrics.as_is.completed == 3
     assert metrics.to_be.completed == 3
-    assert metrics.category_changes == 1
-    assert metrics.agreement_rate == pytest.approx(2 / 3, abs=1e-4)
+    assert metrics.category_changes == 0
+    assert metrics.agreement_rate == pytest.approx(1.0, abs=1e-4)
     assert metrics.review_increase == 0
     assert metrics.errors == []
 
@@ -135,6 +144,6 @@ def test_batch_metrics_compare_modes(mock_settings, video_factory, tmp_path):
     assert len(dossiers) == 18  # 3 videos x 2 modos x 3 formatos
 
 
-def test_batch_rejects_empty_directory(mock_settings, tmp_path):
+def test_batch_rejects_empty_directory(isolated_settings, tmp_path):
     with pytest.raises(ValueError):
-        run_batch(tmp_path, mock_settings, output_dir=tmp_path / "out")
+        run_batch(tmp_path, isolated_settings, output_dir=tmp_path / "out")

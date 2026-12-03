@@ -19,7 +19,6 @@ from typing import Any
 import numpy as np
 
 from agents.base import AgentContext, BaseAgent
-from agents.mock_utils import filename_profile, rng_for, uniform
 from core.schemas import (
     AgentStatus,
     AnomalousSegment,
@@ -55,8 +54,6 @@ class AudioAVAgent(BaseAgent):
     def _run(
         self, context: AgentContext
     ) -> tuple[AudioEvidence, AgentStatus, list[str], str | None]:
-        if context.settings.use_mock_models:
-            return self._mock(context), AgentStatus.OK, [], None
         audio = context.preprocess.audio
         if audio is None or not Path(audio.path).exists():
             return (
@@ -149,80 +146,11 @@ class AudioAVAgent(BaseAgent):
                 backend=backend,
                 model_synth=model_id or None,
                 lip_sync_backend=lip_backend,
-                mock=False,
                 notes=notes,
             ),
             status,
             warnings,
             None,
-        )
-
-    # ------------------------------------------------------------------ mock
-    def _mock(self, context: AgentContext) -> AudioEvidence:
-        profile = filename_profile(context.media.filename)
-        rng = rng_for(context.sha256, self.name, context.settings.mock_random_seed)
-        if profile["no_audio"]:
-            return AudioEvidence(
-                s_aud=None,
-                lip_sync_score=None,
-                audio_quality=0.0,
-                speech_detected=False,
-                backend=ModelBackend.MOCK,
-                model_synth=context.settings.audio_synth_model or None,
-                mock=True,
-                notes=["MODO MOCK: video marcado como sin audio."],
-            )
-
-        voice_synthetic = profile["voice"]
-        if voice_synthetic:
-            s_aud = uniform(rng, 0.78, 0.96)
-        elif profile["organic"]:
-            s_aud = uniform(rng, 0.04, 0.20)
-        else:
-            s_aud = uniform(rng, 0.05, 0.30)
-
-        if profile["manipulation"] and profile["voice"]:
-            lip_sync = uniform(rng, 0.10, 0.34)
-            s_aud = max(s_aud, uniform(rng, 0.80, 0.94))
-        elif voice_synthetic:
-            lip_sync = uniform(rng, 0.72, 0.94)
-        else:
-            lip_sync = uniform(rng, 0.66, 0.93)
-
-        anomalies: list[AnomalousSegment] = []
-        if lip_sync < context.settings.lip_sync_threshold:
-            anomalies.append(
-                AnomalousSegment(
-                    start=0.0,
-                    end=8.0,
-                    reason="desincronizacion_labial",
-                    severity=round(1.0 - lip_sync, 3),
-                )
-            )
-        if voice_synthetic and rng.random() < 0.4:
-            anomalies.append(
-                AnomalousSegment(
-                    start=round(rng.uniform(1.0, 4.0), 2),
-                    end=round(rng.uniform(5.0, 9.0), 2),
-                    reason="prosodia_plana",
-                    severity=round(rng.uniform(0.45, 0.8), 3),
-                )
-            )
-
-        return AudioEvidence(
-            s_aud=s_aud,
-            lip_sync_score=lip_sync,
-            audio_quality=uniform(rng, 0.70, 0.95),
-            speech_detected=True,
-            anomalies=anomalies,
-            backend=ModelBackend.MOCK,
-            model_synth=context.settings.audio_synth_model or None,
-            lip_sync_backend="mock",
-            mock=True,
-            notes=[
-                "MODO MOCK: S_aud, lip_sync y calidad son simulados; "
-                "no constituyen evidencia forense."
-            ],
         )
 
 
