@@ -1,0 +1,35 @@
+# =============================================================================
+# Override de desarrollo para Docker: codigo en vivo, sin reconstruir la imagen.
+#
+# Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#
+# La imagen `disinfo-backend` se construye UNA vez (con las dependencias).
+# A partir de ahi, backend/ y config/ se montan como volumen y uvicorn corre con
+# --reload, asi que editar agentes/reglas no exige `--build`.
+#
+# Para GPU combina tambien el override de GPU:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml \
+#                  -f docker-compose.gpu.yml up
+# =============================================================================
+services:
+  api:
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+      - ./backend:/app/backend
+      - ./config:/app/config
+    command:
+      [
+        "uvicorn",
+        "app.api:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--reload",
+        "--reload-dir",
+        "/app/backend",
+        "--reload-dir",
+        "/app/config",
+      ]

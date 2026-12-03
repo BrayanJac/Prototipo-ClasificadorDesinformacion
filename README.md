@@ -81,10 +81,14 @@ prototipo/
 │   └── uploads/
 ├── models/                        # pesos locales, NO se versiona
 ├── scripts/
-│   └── download_models.py
+│   ├── download_models.py
+│   ├── setup_venv.ps1            # crea .venv e instala requirements (una vez)
+│   ├── dev_backend.ps1           # API local con --reload (sin Docker)
+│   └── dev_frontend.ps1          # Vite + pnpm en caliente (sin Docker)
 ├── requirements.txt
 ├── .env.example
 ├── docker-compose.yml
+├── docker-compose.dev.yml        # override: codigo montado + --reload (sin rebuild)
 ├── docker-compose.gpu.yml
 └── README.md
 ```
@@ -190,26 +194,60 @@ pero se pueden invocar explícitamente con `docker compose run`.
 
 ---
 
-## 3. Ejecución local sin Docker
+## 3. Desarrollo local con `.venv` (recomendado, sin reconstruir imágenes)
+
+Para iterar sobre agentes, reglas o la API **no hace falta reconstruir la imagen
+de Docker**. Las dependencias se instalan una sola vez en `.venv` y los cambios
+se aplican en caliente con `--reload` (backend) y Vite (frontend). Docker queda
+para GPU/producción (secciones 2 y 2.1).
 
 Requisitos en el host:
 
-- Python 3.11 (o 3.10–3.12).
-- `ffmpeg` y `ffprobe` en `PATH` (necesarios para analizar video real).
+- Python 3.10–3.12 (recomendado 3.12).
+- `ffmpeg` y `ffprobe` en `PATH`, o binarios absolutos en `.env`
+  (`FFMPEG_BINARY` / `FFPROBE_BINARY`). En Windows:
+  `winget install --id Gyan.FFmpeg -e`.
 - Node.js 22+ y `pnpm` 12.21.0 (`corepack enable`).
 
-### 3.1 Backend
-
-Desde la raíz del repositorio:
+### 3.1 Backend (instalación única)
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
 copy .env.example .env
+powershell -ExecutionPolicy Bypass -File scripts/setup_venv.ps1
+```
+
+El script crea `.venv` con Python 3.12, actualiza pip e instala
+`requirements.txt`. En Windows instala **PyTorch con CUDA 12.6** desde el índice
+oficial de PyTorch (el wheel de PyPI para Windows es solo CPU), de modo que
+`DEVICE=auto` usa la GPU. Es el único paso lento; después no se reinstala nada
+salvo que cambie `requirements.txt`.
+
+Sin GPU NVIDIA:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/setup_venv.ps1 -Torch cpu
+```
+
+Arranca la API con recarga en caliente:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/dev_backend.ps1
+```
+
+Equivale a:
+
+```powershell
 $env:PYTHONPATH = "backend"
-python -m uvicorn app.api:app --host 0.0.0.0 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.api:app --host 0.0.0.0 --port 8000 --reload --reload-dir backend --reload-dir config
+```
+
+La API queda en `http://localhost:8000` y Swagger en `http://localhost:8000/docs`.
+La CLI usa el mismo entorno:
+
+```powershell
+$env:PYTHONPATH = "backend"
+.\.venv\Scripts\python.exe -m app.cli doctor
+.\.venv\Scripts\python.exe -m app.cli analyze data/samples/video.mp4 --mode both
 ```
 
 En bash/Linux/macOS:
@@ -217,26 +255,20 @@ En bash/Linux/macOS:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 cp .env.example .env
-PYTHONPATH=backend uvicorn app.api:app --host 0.0.0.0 --port 8000
-```
-
-La API queda en `http://localhost:8000` y la documentación interactiva en
-`http://localhost:8000/docs`.
-
-También puedes usar la CLI directamente:
-
-```powershell
-$env:PYTHONPATH = "backend"
-python -m app.cli doctor
-python -m app.cli analyze data/samples/video.mp4 --mode both
+PYTHONPATH=backend uvicorn app.api:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 ### 3.2 Frontend React con pnpm
 
 En otra terminal:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/dev_frontend.ps1
+```
+
+Equivale a:
 
 ```powershell
 cd frontend
@@ -246,7 +278,8 @@ pnpm dev
 ```
 
 Abre `http://localhost:5173`. El proxy de Vite reenvía `/api` a
-`http://localhost:8000` (configurable con `VITE_API_PROXY`).
+`http://localhost:8000` (configurable con `VITE_API_PROXY`). Vite recarga en
+caliente: no hay que reconstruir ni la imagen ni el bundle durante el desarrollo.
 
 Si el backend está en otro host:
 
@@ -281,6 +314,24 @@ Whisper y los modelos de HuggingFace usan `models/huggingface_cache/` gracias a
 `MODELS_DIR`. El script `scripts/download_models.py` contiene descargas de
 referencia para los checkpoints del prototipo; revisa sus rutas antes de usarlo
 en una configuración nueva. Los pesos nunca se versionan.
+
+### 3.4 Docker en desarrollo (opcional, sin rebuild)
+
+Si prefieres el contenedor pero no quieres reconstruir la imagen en cada cambio,
+usa el override `docker-compose.dev.yml`: monta `backend/` y `config/` como
+volumen y ejecuta uvicorn con `--reload`. La imagen se construye una vez (con las
+dependencias) y el código se toma del host.
+
+```powershell
+# CPU
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+
+# GPU
+docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.gpu.yml up
+```
+
+Solo ejecuta `docker compose ... up --build` cuando cambien
+`requirements.txt`, el `Dockerfile` o las dependencias del frontend.
 
 ---
 
@@ -557,6 +608,9 @@ data/outputs/dossiers/<id>.json
 | Síntoma | Causa probable | Acción |
 |---|---|---|
 | `ffmpeg no esta disponible` | Imagen incompleta o comando fuera del contenedor | Reconstruye la imagen o instala `ffmpeg` en el host |
+| `ffmpeg no esta disponible` en `.venv` | No esta en PATH del host | `winget install --id Gyan.FFmpeg -e` o define `FFMPEG_BINARY`/`FFPROBE_BINARY` absolutos en `.env` |
+| `ModuleNotFoundError: app` al usar `.venv` | Falta `PYTHONPATH=backend` | Usa `scripts/dev_backend.ps1` o exporta `PYTHONPATH=backend` |
+| Rebuild de Docker muy lento | Se reconstruye toda la imagen | Desarrolla con `.venv` (§3) o usa `docker-compose.dev.yml` (§3.4) |
 | `OpenCV no disponible` | Dependencias no instaladas | `pip install -r requirements.txt` |
 | `S_aud`/`S_man` nulos | Sin audio/rostro o modelos ausentes | Revisa `doctor` y descarga modelos |
 | GPU no detectada | Driver/CUDA o falta el override | Usa `docker-compose.gpu.yml` y revisa `DEVICE` |
