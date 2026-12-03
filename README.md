@@ -611,6 +611,9 @@ data/outputs/dossiers/<id>.json
 | `ffmpeg no esta disponible` en `.venv` | No esta en PATH del host | `winget install --id Gyan.FFmpeg -e` o define `FFMPEG_BINARY`/`FFPROBE_BINARY` absolutos en `.env` |
 | `ModuleNotFoundError: app` al usar `.venv` | Falta `PYTHONPATH=backend` | Usa `scripts/dev_backend.ps1` o exporta `PYTHONPATH=backend` |
 | Rebuild de Docker muy lento | Se reconstruye toda la imagen | Desarrolla con `.venv` (§3) o usa `docker-compose.dev.yml` (§3.4) |
+| `cv2` sin `CascadeClassifier` | OpenCV 5 instalado (elimino la API Haar) | `pip install "opencv-python>=4.8,<5"` |
+| `open() got ... 'metadata_errors'` | PyAV 19 con faster-whisper 1.2 | `pip install "av>=18,<19"` |
+| `cublas64_12.dll is not found` | CTranslate2 no ve las DLL de CUDA de torch en Windows | Reinstala con `scripts/setup_venv.ps1` (torch CUDA); el backend registra `torch/lib` automáticamente |
 | `OpenCV no disponible` | Dependencias no instaladas | `pip install -r requirements.txt` |
 | `S_aud`/`S_man` nulos | Sin audio/rostro o modelos ausentes | Revisa `doctor` y descarga modelos |
 | GPU no detectada | Driver/CUDA o falta el override | Usa `docker-compose.gpu.yml` y revisa `DEVICE` |

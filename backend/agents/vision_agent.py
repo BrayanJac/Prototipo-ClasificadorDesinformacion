@@ -279,7 +279,15 @@ def _heuristic_manipulation(
         border = np.concatenate(
             [gray[:y, :].ravel(), gray[y + h :, :].ravel()]
         ) if y > 0 or y + h < gray.shape[0] else gray.ravel()
-        bg_noise = float(np.std(border - cv2.GaussianBlur(border.reshape(-1, 1), (0, 0), 1.2))) if border.size else 0.0
+        if border.size:
+            # GaussianBlur devuelve (N, 1); hay que comparar con otra matriz
+            # (N, 1) y no con el vector (N,), o NumPy difunde a (N, N).
+            border_col = border.reshape(-1, 1).astype(np.float32, copy=False)
+            bg_noise = float(
+                np.std(border_col - cv2.GaussianBlur(border_col, (0, 0), 1.2))
+            )
+        else:
+            bg_noise = 0.0
         noise_ratio = abs(face_noise - bg_noise) / (face_noise + bg_noise + 1e-6)
         area_ratio = (w * h) / float(image.shape[0] * image.shape[1])
         raw = 0.55 * smooth_face + 0.30 * noise_ratio + 0.15 * clamp(1.0 - area_ratio * 8.0)

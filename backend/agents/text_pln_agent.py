@@ -9,6 +9,7 @@ La verificacion externa se delega a ``fact_lookup.py``.
 from __future__ import annotations
 
 import json
+import os
 import re
 import unicodedata
 import urllib.error
@@ -209,6 +210,37 @@ class TextPLNAgent(BaseAgent):
         )
 
 
+def _ensure_windows_cuda_dlls() -> None:
+    """Expone las DLL de CUDA que trae torch a CTranslate2 en Windows.
+
+    CTranslate2 carga ``cublas64_12.dll``/``cudnn64_9.dll`` en tiempo de
+    ejecucion. En Linux las encuentra el loader del sistema; en Windows viven
+    dentro de ``torch/lib`` y hay que registrarlas antes de importar
+    ``faster_whisper``. Agregar la carpeta solo a ``PATH`` no basta porque
+    Windows usa busqueda segura para extensiones nativas.
+    """
+    if os.name != "nt":
+        return
+    try:
+        import torch  # importacion diferida
+    except Exception:  # noqa: BLE001 - sin torch se usa el fallback de ASR
+        return
+    lib = Path(torch.__file__).parent / "lib"
+    if not lib.is_dir():
+        return
+    os.environ["PATH"] = f"{lib}{os.pathsep}" + os.environ.get("PATH", "")
+    add_dll_directory = getattr(os, "add_dll_directory", None)
+    if add_dll_directory is not None:
+        try:
+            # El handle debe seguir vivo mientras se use CTranslate2.
+            _DLL_HANDLES.append(add_dll_directory(str(lib)))
+        except OSError:
+            pass
+
+
+_DLL_HANDLES: list[Any] = []
+
+
 def _transcribe(
     audio_path: str,
     context: AgentContext,
@@ -216,6 +248,7 @@ def _transcribe(
 ) -> tuple[list[TranscriptSegment], str | None, str | None, str | None]:
     # Intentar usar faster-whisper primero (recomendado), fallback a openai-whisper
     try:
+        _ensure_windows_cuda_dlls()
         from faster_whisper import WhisperModel
         device = context.settings.resolved_device
         compute_type = context.settings.whisper_compute_type
