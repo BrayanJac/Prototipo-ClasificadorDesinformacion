@@ -1,14 +1,12 @@
 # =============================================================================
-# Imagen del prototipo de clasificacion de desinformacion audiovisual.
+# Imagen del backend (FastAPI + pipeline multimodal).
 #
-# Construccion por defecto (CPU/GPU segun el host de Docker):
-#   docker build -t disinfo-classifier .
+# Contexto de build: la raiz del repositorio.
+#   docker build -f backend/Dockerfile -t disinfo-backend .
 #
-# Por defecto la imagen funciona en CPU. Para GPU se necesita NVIDIA Container
-# Toolkit en el host y el override docker-compose.gpu.yml (que aplica
-# `gpus: all`). Los wheels de PyTorch para Linux publicados en PyPI incluyen
-# soporte CUDA; para fijar una version CUDA concreta, cambia la instalacion de
-# torch en este Dockerfile.
+# CPU por defecto. Para GPU usa docker-compose.gpu.yml (`gpus: all`).
+# Los wheels de PyTorch publicados en PyPI incluyen soporte CUDA; para fijar
+# una version CUDA concreta, ajusta la instalacion de torch en este archivo.
 # =============================================================================
 ARG BASE_IMAGE=python:3.11-slim
 FROM ${BASE_IMAGE}
@@ -25,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MODELS_DIR=/app/models \
     PYTHONPATH=/app/backend
 
-# ffmpeg/ffprobe para audio y libsndfile1 para lectura de audio.
+# ffmpeg/ffprobe para audio y video; libsndfile1 para lectura de audio.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ffmpeg \
@@ -38,20 +36,21 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt README.md ./
+COPY requirements.txt ./
+RUN python -m pip install --upgrade pip && \
+    python -m pip install -r requirements.txt
+
 COPY backend ./backend
 COPY config ./config
 COPY .env.example ./.env.example
 
-RUN python -m pip install --upgrade pip && \
-    python -m pip install -r requirements.txt
-
 RUN mkdir -p /app/data/samples /app/data/cache /app/data/outputs /app/data/uploads /app/models
 
-EXPOSE 8501
+EXPOSE 8000
 
-# El comando por defecto verifica el entorno. Ejemplos:
-#   docker compose run --rm cli analyze /app/data/samples/video.mp4 --mode both
-#   docker compose run --rm cli batch /app/data/samples --recursive
-ENTRYPOINT ["python", "-m", "app.cli"]
-CMD ["doctor"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=5 \
+    CMD curl -fsS http://localhost:8000/api/health >/dev/null || exit 1
+
+# Un solo worker: evita cargar dos veces los modelos multimodales en memoria/GPU.
+# El servicio `cli` de Compose sobreescribe el entrypoint.
+CMD ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

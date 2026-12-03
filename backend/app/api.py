@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -318,7 +318,9 @@ def create_app(
         )
 
     @app.get("/api/dossiers", response_model=list[DossierSummary])
-    def list_dossiers(request: Request) -> list[DossierSummary]:
+    def list_dossiers(
+        request: Request, limit: int = Query(50, ge=1, le=500)
+    ) -> list[DossierSummary]:
         current: Settings = request.app.state.settings
         directory = _dossiers_dir(current)
         if not directory.exists():
@@ -332,7 +334,7 @@ def create_app(
             if isinstance(payload, dict):
                 summaries.append(_summary(payload))
         summaries.sort(key=lambda item: item.generated_at, reverse=True)
-        return summaries
+        return summaries[:limit]
 
     @app.get("/api/dossiers/{dossier_id}")
     def get_dossier(request: Request, dossier_id: str) -> dict[str, Any]:

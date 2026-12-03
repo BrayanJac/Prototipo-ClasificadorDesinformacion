@@ -67,7 +67,7 @@ def find_project_root(start: str | Path | None = None) -> Path:
 
     current = Path(start or Path.cwd()).expanduser().resolve()
     candidates = [current, *current.parents]
-    # El modulo vive en src/core; sirve como ultimo recurso.
+    # El modulo vive en backend/core; sirve como ultimo recurso.
     module_root = Path(__file__).resolve().parents[2]
     candidates.append(module_root)
     for candidate in candidates:
