@@ -2,8 +2,8 @@
 # Override GPU para Docker Compose.
 #
 # Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm cli doctor
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up ui
 #
 # Requisitos:
 #   1. Driver NVIDIA actualizado en el host.
@@ -13,14 +13,14 @@
 # Sin GPU no uses este archivo: docker-compose.yml funciona en CPU.
 # =============================================================================
 services:
-  cli:
+  api:
     environment:
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
       DEVICE: ${DEVICE:-auto}
     gpus: all
 
-  ui:
+  cli:
     environment:
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility,video

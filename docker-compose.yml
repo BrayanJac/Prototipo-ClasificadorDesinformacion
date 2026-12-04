@@ -5,80 +5,82 @@
 #   copy .env.example .env        (PowerShell)
 #   cp .env.example .env          (bash)
 #
-# CLI:
+# Servicios principales:
+#   docker compose up --build
+#   API      -> http://localhost:8000
+#   Frontend -> http://localhost:5173
+#
+# Herramientas (no arrancan con `up`):
 #   docker compose run --rm cli doctor
 #   docker compose run --rm cli analyze /app/data/samples/video.mp4 --mode both
 #   docker compose run --rm cli batch /app/data/samples --recursive
+#   docker compose run --rm test
 #
-# Interfaz:
-#   docker compose up ui
-#   http://localhost:8501
-#
-# CPU por defecto: funciona en cualquier host. Para GPU usa el override:
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm cli doctor
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up ui
+# CPU por defecto. Para GPU usa el override:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 # Requiere NVIDIA Container Toolkit y Docker Compose >= 2.30.
-#
-# Para builds ligeros (sin pesos ML) define INSTALL_EXTRAS:
-#   $env:INSTALL_EXTRAS="ui,dev"; docker compose build
 # =============================================================================
 services:
-  cli:
+  api:
     build:
       context: .
-      dockerfile: Dockerfile
-      args:
-        INSTALL_EXTRAS: ${INSTALL_EXTRAS:-all}
-    image: disinfo-classifier:latest
+      dockerfile: backend/Dockerfile
+    image: disinfo-backend:latest
     env_file:
-      - .env
+      - path: .env
+        required: false
     volumes:
       - ./data:/app/data
-    shm_size: "2gb"
-    stdin_open: true
-    tty: true
-    command: ["doctor"]
-
-  ui:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        INSTALL_EXTRAS: ${INSTALL_EXTRAS:-all}
-    image: disinfo-classifier:latest
-    env_file:
-      - .env
-    volumes:
-      - ./data:/app/data
+      - ./models:/app/models
     shm_size: "2gb"
     ports:
-      - "8501:8501"
-    command:
-      [
-        "ui",
-        "--address",
-        "0.0.0.0",
-        "--port",
-        "8501",
-        "--headless"
-      ]
+      - "8000:8000"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
       interval: 30s
       timeout: 10s
       retries: 5
       start_period: 40s
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: disinfo-frontend:latest
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # CLI de analisis por video o por lote (misma imagen que la API).
+  cli:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: disinfo-backend:latest
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/app/data
+      - ./models:/app/models
+    shm_size: "2gb"
+    stdin_open: true
+    tty: true
+    entrypoint: ["python", "-m", "app.cli"]
+    command: ["doctor"]
+
   # Ejecuta la suite dentro de la imagen (sin depender del host).
   #   docker compose run --rm test
   #   docker compose run --rm test -m "not network"
   test:
+    profiles: ["tools"]
     build:
       context: .
-      dockerfile: Dockerfile
-      args:
-        INSTALL_EXTRAS: ${INSTALL_EXTRAS:-all}
-    image: disinfo-classifier:latest
+      dockerfile: backend/Dockerfile
+    image: disinfo-backend:latest
     entrypoint: ["python"]
-    command: ["-m", "pytest", "-q"]
+    command: ["-m", "pytest", "backend/tests", "-q"]
     shm_size: "1gb"

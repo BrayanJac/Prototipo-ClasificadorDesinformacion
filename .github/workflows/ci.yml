@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IMAGE: disinfo-classifier:ci
-  INSTALL_EXTRAS: ui,dev
+  BACKEND_IMAGE: disinfo-backend:ci
+  FRONTEND_IMAGE: disinfo-frontend:ci
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -71,44 +71,10 @@ jobs:
           esac
 
   # ---------------------------------------------------------------------------
-  # Construccion de la imagen: demuestra que el contenedor se puede crear.
+  # Backend: imagen, pruebas y humo del pipeline/API.
   # ---------------------------------------------------------------------------
-  image-build:
-    name: Build container image
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    needs: branch-policy
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          tags: ${{ env.IMAGE }}
-          build-args: |
-            INSTALL_EXTRAS=${{ env.INSTALL_EXTRAS }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Verify image
-        run: |
-          docker image inspect "$IMAGE" > /dev/null
-          docker run --rm "$IMAGE" --version
-
-  # ---------------------------------------------------------------------------
-  # Pruebas funcionales dentro del contenedor (sin depender del host).
-  # La muestra de humo se genera en tiempo de ejecucion porque data/ no se
-  # versiona (puede contener informacion sensible).
-  # ---------------------------------------------------------------------------
-  docker-tests:
-    name: Build and test (Docker, CPU)
+  backend:
+    name: Backend (build + pytest)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: branch-policy
@@ -125,37 +91,87 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build test image
+      - name: Build backend image
         uses: docker/build-push-action@v6
         with:
           context: .
+          file: backend/Dockerfile
           load: true
-          tags: ${{ env.IMAGE }}
-          build-args: |
-            INSTALL_EXTRAS=${{ env.INSTALL_EXTRAS }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: ${{ env.BACKEND_IMAGE }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
-      - name: Run test suite
-        run: docker run --rm --entrypoint python "$IMAGE" -m pytest -q
+      - name: Verify image and environment
+        run: |
+          docker image inspect "$BACKEND_IMAGE" > /dev/null
+          docker run --rm --entrypoint python "$BACKEND_IMAGE" -m app.cli doctor
 
-      - name: Verify environment
-        run: docker run --rm "$IMAGE" doctor
+      - name: Run backend tests
+        run: |
+          docker run --rm --entrypoint python "$BACKEND_IMAGE" \
+            -m pytest backend/tests -q -p no:cacheprovider
 
       - name: Smoke test analysis (generated video)
         run: |
-          docker run --rm --entrypoint bash "$IMAGE" -c '
+          docker run --rm --entrypoint bash "$BACKEND_IMAGE" -c '
             set -euo pipefail
             export DATA_DIR=/tmp/data \
                    CACHE_DIR=/tmp/data/cache \
                    OUTPUT_DIR=/tmp/data/outputs \
                    UPLOADS_DIR=/tmp/data/uploads
             mkdir -p "$DATA_DIR/samples"
+            # Sin pista de audio: el agente de texto se omite y el humo no
+            # depende de descargar Whisper ni pesos forenses.
             ffmpeg -hide_banner -loglevel error -y \
               -f lavfi -i testsrc=duration=2:size=320x240:rate=10 \
-              -f lavfi -i sine=frequency=440:duration=2 \
-              -shortest -c:v mpeg4 -pix_fmt yuv420p \
+              -c:v mpeg4 -pix_fmt yuv420p \
               "$DATA_DIR/samples/synthetic_deepfake.mp4"
-            disinfo analyze "$DATA_DIR/samples/synthetic_deepfake.mp4" \
-              --mock --mode both --no-export
+            python -m app.cli analyze "$DATA_DIR/samples/synthetic_deepfake.mp4" \
+              --mode both --no-export
           '
+
+  # ---------------------------------------------------------------------------
+  # Frontend: instalacion reproducible con pnpm, tipos y build de produccion.
+  # ---------------------------------------------------------------------------
+  frontend:
+    name: Frontend (pnpm build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: branch-policy
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        working-directory: frontend
+        run: pnpm typecheck
+
+      - name: Build
+        working-directory: frontend
+        run: pnpm build
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          load: true
+          tags: ${{ env.FRONTEND_IMAGE }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
