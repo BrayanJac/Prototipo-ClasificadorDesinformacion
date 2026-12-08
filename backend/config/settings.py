@@ -102,6 +102,10 @@ class Settings(BaseSettings):
     vision_manip_model: str = ""
     vision_gen_model: str = ""
     audio_synth_model: str = ""
+    audio_rawnet_model: str = ""
+    vision_xception_model: str = ""
+    vision_effort_model: str = ""
+    vision_lipforensics_model: str = ""
     allow_heuristic_fallback: bool = True
     max_claims: int = Field(default=2, ge=1, le=10)
 
@@ -266,6 +270,10 @@ class Settings(BaseSettings):
             "vision_manip": self.vision_manip_model or None,
             "vision_gen": self.vision_gen_model or None,
             "audio_synth": self.audio_synth_model or None,
+            "audio_rawnet": self.audio_rawnet_model or None,
+            "vision_xception": self.vision_xception_model or None,
+            "vision_effort": self.vision_effort_model or None,
+            "vision_lipforensics": self.vision_lipforensics_model or None,
         }
 
     def config_fingerprint(self) -> str:

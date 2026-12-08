@@ -110,43 +110,107 @@ class VisionAgent(BaseAgent):
 
         manip_model = (context.settings.vision_manip_model or "").strip()
         gen_model = (context.settings.vision_gen_model or "").strip()
+        discovered = _discover_vision_checkpoints(context.settings)
+
+        # Auto-conectar modelos presentes en models/vision/ si no hay config explicita.
+        if not gen_model and "videomae" in discovered:
+            gen_model = str(discovered["videomae"])
+
+        gen_scores: list[tuple[str, float]] = []
+        manip_scores: list[tuple[str, float]] = []
+        model_errors: list[str] = []
+
         if manip_model or gen_model:
             try:
                 if manip_model:
                     model_man = _classify_images(
                         [item[0].path for item in loaded], manip_model, context
                     )
-                    s_man = model_man
-                    models_used.append(manip_model)
+                    manip_scores.append((f"manip_model:{manip_model}", float(model_man)))
                 else:
-                    heuristic_parts.append("S_man heurístico")
+                    heuristic_parts.append("S_man heuristico")
                 if gen_model:
-                    model_gen, gen_note = _classify_video(
-                        gen_model, context, loaded
-                    )
-                    s_gen = model_gen
-                    models_used.append(gen_model)
+                    model_gen, gen_note = _classify_video(gen_model, context, loaded)
+                    gen_scores.append((f"VideoMAE:{gen_model}", float(model_gen)))
                     if gen_note:
                         model_notes.append(gen_note)
                 else:
-                    heuristic_parts.append("S_gen heurístico")
-                if models_used:
-                    backend = ModelBackend.TRANSFORMERS
+                    heuristic_parts.append("S_gen heuristico")
             except Exception as exc:  # noqa: BLE001
                 message = (
                     f"Fallo al cargar/ejecutar modelos visuales ({type(exc).__name__}: {exc})."
                 )
                 if not context.settings.allow_heuristic_fallback:
                     raise RuntimeError(message) from exc
-                warnings.append(message + " Se usa la línea base heurística.")
-                heuristic_parts.extend(["S_man heurístico", "S_gen heurístico"])
-                backend = ModelBackend.HEURISTIC
-        else:
-            heuristic_parts.extend(["S_man heurístico", "S_gen heurístico"])
+                warnings.append(message + " Se usa la linea base heuristica.")
+                heuristic_parts.extend(["S_man heuristico", "S_gen heuristico"])
+
+        # Modelos forenses adicionales (Xception/Effort/LipForensics) desde models/.
+        # Se ejecutan secuencialmente para no agotar la VRAM de 4 GB.
+        # Modelos extra en CPU para no competir con VideoMAE por la VRAM de 4 GB.
+        extra_device = "cpu"
+        if "xception" in discovered:
+            try:
+                xs = _score_xception_frames(loaded, discovered["xception"], extra_device)
+                manip_scores.append(("Xception", xs))
+                model_notes.append(f"S_man por Xception ({discovered['xception'].name}): {xs:.4f}.")
+            except Exception as exc:  # noqa: BLE001
+                model_errors.append(f"Xception ({type(exc).__name__}: {exc})")
+
+        if "effort" in discovered:
+            try:
+                es = _score_effort_frames(loaded, discovered["effort"], extra_device)
+                gen_scores.append(("Effort", es))
+                model_notes.append(f"S_gen por Effort ({discovered['effort'].name}): {es:.4f}.")
+            except Exception as exc:  # noqa: BLE001
+                model_errors.append(f"Effort ({type(exc).__name__}: {exc})")
+
+        if "lipforensics" in discovered:
+            try:
+                ls = _score_lipforensics(context, loaded, discovered["lipforensics"], extra_device)
+                if ls is None:
+                    model_notes.append("LipForensics: sin suficientes recortes de boca; no aporta score.")
+                else:
+                    manip_scores.append(("LipForensics", ls))
+                    model_notes.append(f"Score LipForensics: {ls:.4f}.")
+            except Exception as exc:  # noqa: BLE001
+                model_errors.append(f"LipForensics ({type(exc).__name__}: {exc})")
+
+        if model_errors:
             warnings.append(
-                "VISION_MANIP_MODEL/VISION_GEN_MODEL no configurados; "
-                "se usa línea base heurística (no validada como detector forense)."
+                "Modelos visuales adicionales con error (se ignoran): " + "; ".join(model_errors)
             )
+
+        if manip_scores:
+            s_man = max(score for _, score in manip_scores)
+            models_used.extend(name for name, _ in manip_scores)
+            if len(manip_scores) > 1:
+                model_notes.append(
+                    "S_man fusionado por maximo: "
+                    + ", ".join(f"{n}={v:.4f}" for n, v in manip_scores)
+                    + f" -> {s_man:.4f}."
+                )
+        else:
+            if face_coverage > 0:
+                heuristic_parts.append("S_man heuristico")
+            # s_man ya es heuristico
+
+        if gen_scores:
+            s_gen = max(score for _, score in gen_scores)
+            models_used.extend(name for name, _ in gen_scores)
+            if len(gen_scores) > 1:
+                model_notes.append(
+                    "S_gen fusionado por maximo: "
+                    + ", ".join(f"{n}={v:.4f}" for n, v in gen_scores)
+                    + f" -> {s_gen:.4f}."
+                )
+        else:
+            heuristic_parts.append("S_gen heuristico")
+
+        if models_used:
+            backend = ModelBackend.TRANSFORMERS
+        else:
+            heuristic_parts.extend(["S_man heuristico", "S_gen heuristico"])
 
         scene_is_static_generated = bool(
             static_scene and s_gen is not None and s_gen >= context.settings.tau_medio
@@ -160,8 +224,14 @@ class VisionAgent(BaseAgent):
             if real_backend and s_gen is not None
             else None
         )
-        if face_coverage <= 0:
-            s_man = 0.0
+        # Solo anular S_man por falta de caras cuando no hay detector forense real.
+        if face_coverage <= 0 and not any(
+            name.startswith(("Xception", "LipForensics", "manip_model:"))
+            for name, _ in manip_scores
+        ):
+            # mantener score heuristico global solo si algun modelo real corrio; si no, 0.
+            if not manip_scores:
+                s_man = 0.0
 
         notes = [
             "Cobertura facial = proporción de fotogramas muestreados con rostro detectable."
@@ -389,6 +459,22 @@ def _positive_probability(predictions: Any) -> float:
     return 0.5
 
 
+def _discover_vision_checkpoints(settings: Any) -> dict[str, Path]:
+    found: dict[str, Path] = {}
+    candidates = {
+        "xception": [Path(settings.models_dir) / "vision" / "xception" / "checkpoint.pth"],
+        "effort": [Path(settings.models_dir) / "vision" / "effort" / "effort_clip_L14_trainOn_FaceForensic.pth"],
+        "lipforensics": [Path(settings.models_dir) / "vision" / "lipforensics" / "lipforensics_ff.pth"],
+        "videomae": [Path(settings.models_dir) / "vision" / "videomae"],
+    }
+    for name, paths in candidates.items():
+        for path in paths:
+            if path.exists():
+                found[name] = path
+                break
+    return found
+
+
 def _classify_images(paths: list[str], model_id: str, context: AgentContext) -> float:
     from transformers import pipeline  # importacion diferida
 
@@ -399,6 +485,136 @@ def _classify_images(paths: list[str], model_id: str, context: AgentContext) -> 
         result = classifier(image_path)
         scores.append(_positive_probability(result))
     return round(float(np.mean(scores)) if scores else 0.5, 4)
+
+
+def _score_xception_frames(loaded: list[tuple[Any, np.ndarray]], checkpoint: Path, device: str) -> float:
+    import torch
+    import cv2
+    from agents.xception_net import Xception
+    from core.gpu import GPU_LOCK
+
+    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    dev = torch.device(device)
+    with GPU_LOCK:
+        ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        state = ckpt.get("model_state_dict", ckpt)
+        if isinstance(state, dict) and "state_dict" in state:
+            state = state["state_dict"]
+        model = Xception(num_classes=2)
+        model.load_state_dict(state, strict=True)
+        model.to(dev).eval()
+        scores: list[float] = []
+        with torch.no_grad():
+            for _, frame in loaded:
+                rgb = cv2.cvtColor(cv2.resize(frame, (299, 299)), cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+                x = torch.from_numpy(((rgb - mean) / std).transpose(2, 0, 1)).unsqueeze(0).to(dev)
+                prob = torch.softmax(model(x).float(), dim=1)[0, 1].item()
+                scores.append(float(clamp(prob)))
+        del model
+        if dev.type == "cuda":
+            torch.cuda.empty_cache()
+    return round(float(np.mean(scores)) if scores else 0.0, 4)
+
+
+def _score_effort_frames(loaded: list[tuple[Any, np.ndarray]], checkpoint: Path, device: str) -> float:
+    import torch
+    import cv2
+    from agents.effort_net import EffortModel
+    from core.gpu import GPU_LOCK
+
+    mean = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)
+    std = np.array([0.26862954, 0.26130258, 0.27577711], dtype=np.float32)
+    dev = torch.device(device)
+    with GPU_LOCK:
+        ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        state = {k[len("module."):]: v for k, v in ckpt.items() if k.startswith("module.")}
+        if not state and isinstance(ckpt, dict):
+            state = ckpt
+        model = EffortModel(r=1024 - 1, device=None)
+        model.load_state_dict(state, strict=False)
+        model.to(dev).eval()
+        scores: list[float] = []
+        with torch.no_grad():
+            for _, frame in loaded:
+                rgb = cv2.cvtColor(cv2.resize(frame, (224, 224)), cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+                x = torch.from_numpy(((rgb - mean) / std).transpose(2, 0, 1)).unsqueeze(0).to(dev)
+                prob = torch.softmax(model(x).float(), dim=1)[0, 1].item()
+                scores.append(float(clamp(prob)))
+        del model
+        if dev.type == "cuda":
+            torch.cuda.empty_cache()
+    return round(float(np.mean(scores)) if scores else 0.0, 4)
+
+
+def _score_lipforensics(context: AgentContext, loaded: list[tuple[Any, np.ndarray]], checkpoint: Path, device: str) -> float | None:
+    """Score LipForensics; devuelve None si no hay caras/boca suficientes."""
+    import torch
+    import cv2
+    from agents.lipforensics_net import Lipreading
+    from core.gpu import GPU_LOCK
+
+    # extraer recortes de boca (aprox. tercio inferior del rostro detectado)
+    cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+    cascade = cv2.CascadeClassifier(str(cascade_path))
+    if cascade.empty():
+        return None
+    mouth_crops: list[np.ndarray] = []
+    for _, frame in loaded:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(32, 32))
+        if len(faces) == 0:
+            continue
+        x, y, w, h = max(faces, key=lambda b: int(b[2]) * int(b[3]))
+        mouth_y = y + int(h * 0.55)
+        mouth_h = int(h * 0.35)
+        mouth_x = x + int(w * 0.15)
+        mouth_w = int(w * 0.70)
+        h_img, w_img = frame.shape[:2]
+        mouth_x = max(0, min(mouth_x, w_img - 1))
+        mouth_y = max(0, min(mouth_y, h_img - 1))
+        mouth_w = min(mouth_w, w_img - mouth_x)
+        mouth_h = min(mouth_h, h_img - mouth_y)
+        if mouth_w <= 0 or mouth_h <= 0:
+            continue
+        mouth = frame[mouth_y:mouth_y + mouth_h, mouth_x:mouth_x + mouth_w]
+        gray_mouth = cv2.cvtColor(mouth, cv2.COLOR_BGR2GRAY)
+        mouth_crops.append(cv2.resize(gray_mouth, (88, 88)))
+    if len(mouth_crops) < 5:
+        return None
+
+    # normalizacion LipForensics
+    crops = [((c.astype(np.float32) / 255.0) - 0.421) / 0.165 for c in mouth_crops]
+    # usar clips de 25 frames
+    clip_len = min(25, len(crops))
+    stride = max(1, clip_len // 2)
+    dev = torch.device(device)
+    with GPU_LOCK:
+        ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        state = ckpt.get("model", ckpt)
+        model = Lipreading(num_classes=1)
+        model.load_state_dict(state, strict=True)
+        model.to(dev).eval()
+        clip_scores: list[float] = []
+        with torch.no_grad():
+            for start in range(0, len(crops) - clip_len + 1, stride):
+                clip = np.stack(crops[start:start + clip_len], axis=0)
+                arr = clip.reshape(1, 1, clip_len, 88, 88)
+                tensor = torch.from_numpy(arr).to(dev)
+                logit = model(tensor, lengths=[clip_len])
+                prob = torch.sigmoid(logit.float()).item()
+                clip_scores.append(float(clamp(prob)))
+        if not clip_scores:
+            clip = np.stack(crops[:clip_len], axis=0)
+            arr = clip.reshape(1, 1, clip_len, 88, 88)
+            tensor = torch.from_numpy(arr).to(dev)
+            with torch.no_grad():
+                prob = torch.sigmoid(model(tensor, lengths=[clip_len]).float()).item()
+            clip_scores.append(float(clamp(prob)))
+        del model
+        if dev.type == "cuda":
+            torch.cuda.empty_cache()
+    return round(float(np.mean(clip_scores)), 4)
 
 
 def _resolve_model_reference(model_id: str, settings: Any) -> Path:

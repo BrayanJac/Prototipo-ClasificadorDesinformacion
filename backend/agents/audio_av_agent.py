@@ -95,35 +95,83 @@ class AudioAVAgent(BaseAgent):
         backend = ModelBackend.HEURISTIC
         notes: list[str] = []
         model_id = (context.settings.audio_synth_model or "").strip()
+        discovered = _discover_audio_checkpoints(context.settings)
+        # Si el usuario configuro un checkpoint explicito, priorizarlo pero
+        # mantener RawNet2 como segundo detector si esta disponible.
+        model_scores: list[tuple[str, float, str]] = []  # (name, score, path)
+        model_errors: list[str] = []
         if not speech:
             s_aud = None
             notes.append("No se detecto habla util; S_aud no se estima.")
             warnings.append("Audio sin habla detectada.")
-        elif model_id:
-            try:
-                is_aasist = _is_aasist_checkpoint(model_id, context.settings)
-                s_aud = _classify_audio(samples, sample_rate, model_id, context)
-                backend = (
-                    ModelBackend.PYTORCH if is_aasist else ModelBackend.TRANSFORMERS
-                )
-                kind = "AASIST" if is_aasist else "Hugging Face"
-                notes.append(f"Modelo de audio ({kind}): {model_id}.")
-            except Exception as exc:  # noqa: BLE001
-                message = (
-                    f"Fallo del modelo de audio ({type(exc).__name__}: {exc})."
-                )
-                if not context.settings.allow_heuristic_fallback:
-                    raise RuntimeError(message) from exc
-                warnings.append(message + " Se usa la linea base heuristica.")
-                s_aud = _heuristic_synthetic_voice(samples, sample_rate)
-                notes.append("S_aud heurístico (MFCC/flatness/prosodia).")
         else:
-            s_aud = _heuristic_synthetic_voice(samples, sample_rate)
-            notes.append("S_aud heurístico (MFCC/flatness/prosodia).")
-            warnings.append(
-                "AUDIO_SYNTH_MODEL no configurado; S_aud es una aproximacion "
-                "heuristica no validada."
-            )
+            targets: list[tuple[str, str]] = []
+            if model_id:
+                targets.append(("configured", model_id))
+            else:
+                if "aasist" in discovered:
+                    targets.append(("aasist", str(discovered["aasist"])))
+            # Conectar RawNet2 siempre que exista (fusion por maximo, como el vecino).
+            if "rawnet2" in discovered:
+                rawnet_path = str(discovered["rawnet2"])
+                if not any(str(t[1]) == rawnet_path for t in targets):
+                    targets.append(("rawnet2", rawnet_path))
+
+            for name, target in targets:
+                try:
+                    checkpoint = _resolve_model_reference(target, context.settings)
+                    if checkpoint.suffix.lower() in _CHECKPOINT_SUFFIXES:
+                        if not checkpoint.is_file():
+                            raise FileNotFoundError(f"No existe el checkpoint de audio: {checkpoint}")
+                        is_rawnet = "rawnet" in checkpoint.name.lower() or checkpoint.name.lower() == "best.pt"
+                        score = (
+                            _classify_rawnet2(samples, sample_rate, checkpoint)
+                            if is_rawnet
+                            else _classify_aasist(samples, sample_rate, checkpoint)
+                        )
+                        label = "RawNet2" if is_rawnet else "AASIST"
+                        model_scores.append((label, float(score), str(checkpoint)))
+                        notes.append(f"Modelo de audio ({label}): {checkpoint}. score={score:.4f}")
+                    else:
+                        from transformers import pipeline
+
+                        device = 0 if context.settings.resolved_device == "cuda" else -1
+                        classifier = pipeline("audio-classification", model=target, device=device)
+                        try:
+                            predictions = classifier({"array": samples, "sampling_rate": sample_rate})
+                        except TypeError:
+                            predictions = classifier(samples)
+                        score = round(float(_positive_probability(predictions)), 4)
+                        model_scores.append(("HF", float(score), target))
+                        notes.append(f"Modelo de audio (Hugging Face): {target}. score={score:.4f}")
+                except Exception as exc:  # noqa: BLE001
+                    model_errors.append(f"{name} ({type(exc).__name__}: {exc})")
+
+            if model_scores:
+                # Fusion conservadora para deteccion: el maximo captura la senal
+                # mas fuerte entre detectores complementarios (AASIST/RawNet2).
+                s_aud = max(score for _, score, _ in model_scores)
+                backend = ModelBackend.PYTORCH
+                if len(model_scores) > 1:
+                    notes.append(
+                        "S_aud fusionado por maximo entre detectores: "
+                        + ", ".join(f"{n}={s:.4f}" for n, s, _ in model_scores)
+                        + f" -> {s_aud:.4f}."
+                    )
+            elif model_errors:
+                message = "Fallo de modelos de audio: " + "; ".join(model_errors)
+                if not context.settings.allow_heuristic_fallback:
+                    raise RuntimeError(message)
+                warnings.append(message + ". Se usa la linea base heuristica.")
+                s_aud = _heuristic_synthetic_voice(samples, sample_rate)
+                notes.append("S_aud heuristico (MFCC/flatness/prosodia).")
+            else:
+                s_aud = _heuristic_synthetic_voice(samples, sample_rate)
+                notes.append("S_aud heuristico (MFCC/flatness/prosodia).")
+                warnings.append(
+                    "No se encontro checkpoint de audio (AASIST/RawNet2) ni AUDIO_SYNTH_MODEL; "
+                    "S_aud es una aproximacion heuristica no validada."
+                )
 
         lip_sync, lip_backend, lip_note = _lip_sync(
             samples, sample_rate, context
@@ -148,6 +196,10 @@ class AudioAVAgent(BaseAgent):
                 "detector de voz sintetica entrenado."
             )
 
+        model_synth = model_id or None
+        if model_scores:
+            model_synth = ", ".join(path for _, _, path in model_scores)
+
         return (
             AudioEvidence(
                 s_aud=round(float(s_aud), 4) if s_aud is not None else None,
@@ -156,7 +208,7 @@ class AudioAVAgent(BaseAgent):
                 speech_detected=bool(speech),
                 anomalies=anomalies[:8],
                 backend=backend,
-                model_synth=model_id or None,
+                model_synth=model_synth,
                 lip_sync_backend=lip_backend,
                 notes=notes,
             ),
@@ -495,6 +547,63 @@ def _classify_aasist(
     return round(float(clamp(probability)), 4)
 
 
+def _prepare_rawnet2_input(samples: np.ndarray, sample_rate: int) -> "Any":
+    """Ajusta el audio a 16 kHz y 64000 muestras (pad por ceros, como el vecino)."""
+
+    import torch
+
+    audio = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if audio.size == 0:
+        raise ValueError("Audio vacio para RawNet2.")
+    if sample_rate != _AASIST_SAMPLE_RATE:
+        target = max(1, int(round(audio.size * _AASIST_SAMPLE_RATE / sample_rate)))
+        source_axis = np.linspace(0.0, 1.0, audio.size, endpoint=False)
+        target_axis = np.linspace(0.0, 1.0, target, endpoint=False)
+        audio = np.interp(target_axis, source_axis, audio).astype(np.float32)
+    max_samples = 64_000
+    if audio.size > max_samples:
+        audio = audio[:max_samples]
+    elif audio.size < max_samples:
+        audio = np.pad(audio, (0, max_samples - audio.size))
+    return torch.from_numpy(audio.astype(np.float32)).unsqueeze(0)
+
+
+def _classify_rawnet2(samples: np.ndarray, sample_rate: int, checkpoint: Path) -> float:
+    import torch
+
+    from agents.rawnet2_net import load_rawnet2
+
+    model = load_rawnet2(str(checkpoint), device="cpu")
+    inputs = _prepare_rawnet2_input(samples, sample_rate)
+    with torch.no_grad():
+        logits = model(inputs)
+    # Indice 0 = spoof/sintetico en este checkpoint (igual que el proyecto vecino).
+    probability = torch.softmax(logits.float(), dim=-1)[0, 0].item()
+    return round(float(clamp(probability)), 4)
+
+
+def _discover_audio_checkpoints(settings: Any) -> dict[str, Path]:
+    """Busca checkpoints conocidos en models/audio/ para conectarlos por defecto."""
+
+    found: dict[str, Path] = {}
+    candidates = {
+        "aasist": [
+            Path(settings.models_dir) / "audio" / "aasist" / "AASIST.pth",
+            Path(settings.project_root) / "models" / "audio" / "aasist" / "AASIST.pth",
+        ],
+        "rawnet2": [
+            Path(settings.models_dir) / "audio" / "rawnet2" / "best.pt",
+            Path(settings.project_root) / "models" / "audio" / "rawnet2" / "best.pt",
+        ],
+    }
+    for name, paths in candidates.items():
+        for path in paths:
+            if path.is_file():
+                found[name] = path
+                break
+    return found
+
+
 def _classify_audio(
     samples: np.ndarray, sample_rate: int, model_id: str, context: AgentContext
 ) -> float:
@@ -502,6 +611,9 @@ def _classify_audio(
     if checkpoint.suffix.lower() in _CHECKPOINT_SUFFIXES:
         if not checkpoint.is_file():
             raise FileNotFoundError(f"No existe el checkpoint de audio: {checkpoint}")
+        name = checkpoint.name.lower()
+        if "rawnet" in name or "best.pt" in name:
+            return _classify_rawnet2(samples, sample_rate, checkpoint)
         return _classify_aasist(samples, sample_rate, checkpoint)
 
     from transformers import pipeline
