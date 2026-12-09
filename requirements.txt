@@ -1,0 +1,38 @@
+# Dependencias base para CLI, motor de reglas, taxonomía y expedientes
+pydantic>=2.5,<3
+pydantic-settings>=2.1,<3
+python-dotenv>=1.0
+PyYAML>=6.0
+numpy>=1.24
+
+# API REST (FastAPI)
+fastapi>=0.110,<1
+uvicorn[standard]>=0.29,<1
+python-multipart>=0.0.9
+
+# Procesamiento de video (rostros, regiones de alerta)
+# OpenCV 5 elimino la API legacy de Haar (cv2.CascadeClassifier), que el agente
+# de vision usa para detectar rostros. Se mantiene la rama 4.x.
+opencv-python>=4.8,<5
+
+# Modelos forenses, ASR y audio
+torch>=2.1
+torchvision>=0.16
+transformers>=4.38
+faster-whisper>=1.0
+# PyAV 19 elimino el argumento metadata_errors que faster-whisper 1.2.x usa
+# para decodificar audio. Se mantiene la rama 18.x.
+av>=18,<19
+# Fallback de ASR cuando el cache de faster-whisper no es utilizable.
+openai-whisper>=20231117
+librosa>=0.10
+soundfile>=0.12
+
+# Interfaz visual (Streamlit)
+streamlit>=1.30
+pandas>=2.0
+
+# Pruebas
+pytest>=7.4
+pytest-cov>=4.1
+httpx>=0.27
