@@ -15,9 +15,9 @@ import numpy as np
 import pytest
 import torch
 
-from agents.aasist_net import DEFAULT_D_ARGS, NUM_SAMPLES
-from agents.audio_av_agent import _is_aasist_checkpoint, _prepare_aasist_input
-from agents.vision_agent import _is_videomae_model
+from agents.audio.aasist_net import DEFAULT_D_ARGS, NUM_SAMPLES
+from agents.audio.audio_av_agent import _is_aasist_checkpoint, _prepare_aasist_input
+from agents.vision.vision_agent import _is_videomae_model
 
 
 def test_aasist_default_config_matches_published_checkpoint():
@@ -59,7 +59,7 @@ def test_aasist_input_rejects_empty_audio():
 
 
 def test_aasist_maps_index_zero_to_spoof(monkeypatch):
-    import agents.aasist_net as aasist_net
+    import agents.audio.aasist_net as aasist_net
 
     class _FakeModel:
         def __call__(self, inputs):  # noqa: ANN001, ANN204
@@ -68,7 +68,7 @@ def test_aasist_maps_index_zero_to_spoof(monkeypatch):
 
     monkeypatch.setattr(aasist_net, "load_aasist", lambda *a, **k: _FakeModel())
 
-    from agents.audio_av_agent import _classify_aasist
+    from agents.audio.audio_av_agent import _classify_aasist
 
     score = _classify_aasist(
         np.zeros(16_000, dtype=np.float32), 16_000, Path("AASIST.pth")

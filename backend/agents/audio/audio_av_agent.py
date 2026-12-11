@@ -536,7 +536,7 @@ def _classify_aasist(
 ) -> float:
     import torch
 
-    from agents.aasist_net import load_aasist
+    from agents.audio.aasist_net import load_aasist
 
     model = load_aasist(str(checkpoint), device="cpu")
     inputs = _prepare_aasist_input(samples, sample_rate)
@@ -571,7 +571,7 @@ def _prepare_rawnet2_input(samples: np.ndarray, sample_rate: int) -> "Any":
 def _classify_rawnet2(samples: np.ndarray, sample_rate: int, checkpoint: Path) -> float:
     import torch
 
-    from agents.rawnet2_net import load_rawnet2
+    from agents.audio.rawnet2_net import load_rawnet2
 
     model = load_rawnet2(str(checkpoint), device="cpu")
     inputs = _prepare_rawnet2_input(samples, sample_rate)

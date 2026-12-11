@@ -490,7 +490,7 @@ def _classify_images(paths: list[str], model_id: str, context: AgentContext) -> 
 def _score_xception_frames(loaded: list[tuple[Any, np.ndarray]], checkpoint: Path, device: str) -> float:
     import torch
     import cv2
-    from agents.xception_net import Xception
+    from agents.vision.xception_net import Xception
     from core.gpu import GPU_LOCK
 
     mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
@@ -520,7 +520,7 @@ def _score_xception_frames(loaded: list[tuple[Any, np.ndarray]], checkpoint: Pat
 def _score_effort_frames(loaded: list[tuple[Any, np.ndarray]], checkpoint: Path, device: str) -> float:
     import torch
     import cv2
-    from agents.effort_net import EffortModel
+    from agents.vision.effort_net import EffortModel
     from core.gpu import GPU_LOCK
 
     mean = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)
@@ -551,7 +551,7 @@ def _score_lipforensics(context: AgentContext, loaded: list[tuple[Any, np.ndarra
     """Score LipForensics; devuelve None si no hay caras/boca suficientes."""
     import torch
     import cv2
-    from agents.lipforensics_net import Lipreading
+    from agents.vision.lipforensics_net import Lipreading
     from core.gpu import GPU_LOCK
 
     # extraer recortes de boca (aprox. tercio inferior del rostro detectado)

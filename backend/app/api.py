@@ -286,8 +286,13 @@ def create_app(
                 detail="Extension no soportada. Usa un video mp4, mkv, mov, webm, etc.",
             )
         current.uploads_dir.mkdir(parents=True, exist_ok=True)
-        stamp = utc_now().strftime("%Y%m%dT%H%M%S%f")
-        target = current.uploads_dir / f"{stamp}_{safe_slug(original, 120)}"
+        safe_name = safe_slug(original, 120)
+        target = current.uploads_dir / safe_name
+        if target.exists():
+            stem = Path(safe_name).stem
+            suffix = Path(safe_name).suffix
+            stamp = utc_now().strftime("%Y%m%dT%H%M%S")
+            target = current.uploads_dir / f"{stem}_{stamp}{suffix}"
         try:
             with target.open("wb") as handle:
                 while chunk := await file.read(1024 * 1024):

@@ -5,11 +5,11 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any
 
-from agents.audio_av_agent import AudioAVAgent
+from agents.audio.audio_av_agent import AudioAVAgent
 from agents.base import AgentContext, AgentRun, BaseAgent
-from agents.fact_lookup import lookup_external_evidence
-from agents.text_pln_agent import TextPLNAgent
-from agents.vision_agent import VisionAgent
+from agents.text.fact_lookup import lookup_external_evidence
+from agents.text.text_pln_agent import TextPLNAgent
+from agents.vision.vision_agent import VisionAgent
 from config.settings import Settings
 from core.rules_engine import (
     RuleSignals,

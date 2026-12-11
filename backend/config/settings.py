@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 try:  # pragma: no cover - depende del entorno
     from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -126,12 +126,19 @@ class Settings(BaseSettings):
     uploads_dir: Path = Path("./data/uploads")
     models_dir: Path = Path("./models")
 
-    # ---- Verificacion externa ---------------------------------------------
+    # ---- Verificacion externa (local, sin API key) ----------------------
     enable_external_factcheck: bool = False
-    google_factcheck_api_key: SecretStr = SecretStr("")
     external_timeout_seconds: float = Field(default=10, gt=0)
     external_cache_ttl_hours: float = Field(default=168, ge=0)
     external_max_claims: int = Field(default=2, ge=1, le=10)
+    # Verificacion local sin API key (Wikipedia + NLI)
+    fact_retrieval_lang: str = "es"
+    fact_retrieval_max_results: int = Field(default=5, ge=1, le=10)
+    fact_nli_model: str = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+    fact_rerank_model: str = "BAAI/bge-m3"
+    fact_use_reranker: bool = False
+    fact_min_support_score: float = Field(default=0.55, ge=0, le=1)
+    fact_min_refute_score: float = Field(default=0.55, ge=0, le=1)
 
     # ---- Operacion ---------------------------------------------------------
     agent_timeout_seconds: float = Field(default=600, gt=0)
@@ -236,10 +243,6 @@ class Settings(BaseSettings):
             object.__setattr__(self, field_name, raw)
 
     # ---- Propiedades -------------------------------------------------------
-    @property
-    def google_api_key(self) -> str | None:
-        value = self.google_factcheck_api_key.get_secret_value().strip()
-        return value or None
 
     @cached_property
     def resolved_device(self) -> str:
@@ -274,6 +277,8 @@ class Settings(BaseSettings):
             "vision_xception": self.vision_xception_model or None,
             "vision_effort": self.vision_effort_model or None,
             "vision_lipforensics": self.vision_lipforensics_model or None,
+            "fact_nli": self.fact_nli_model or None,
+            "fact_rerank": self.fact_rerank_model or None,
         }
 
     def config_fingerprint(self) -> str:
@@ -289,7 +294,6 @@ class Settings(BaseSettings):
         return stable_hash(payload)[:16]
 
     def masked_dict(self) -> dict[str, Any]:
-        api_key = self.google_api_key
         return {
             "environment": self.environment,
             "default_mode": self.default_mode.value,
@@ -313,7 +317,7 @@ class Settings(BaseSettings):
             },
             "external": {
                 "enabled": self.enable_external_factcheck,
-                "google_api_key": "***" if api_key else None,
+                "mode": "local_wikipedia_nli",
             },
             "config_fingerprint": self.config_fingerprint(),
         }
