@@ -127,7 +127,7 @@ class Settings(BaseSettings):
     models_dir: Path = Path("./models")
 
     # ---- Verificacion externa (local, sin API key) ----------------------
-    enable_external_factcheck: bool = False
+    enable_external_factcheck: bool = True
     external_timeout_seconds: float = Field(default=10, gt=0)
     external_cache_ttl_hours: float = Field(default=168, ge=0)
     external_max_claims: int = Field(default=2, ge=1, le=10)

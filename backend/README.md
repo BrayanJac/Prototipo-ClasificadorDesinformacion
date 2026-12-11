@@ -48,7 +48,7 @@ Modos: `as-is`, `to-be`, `both`.
 La configuración se carga desde variables de entorno / `.env` y `config/thresholds.yaml` (ver `.env.example`).
 
 - `DEVICE=auto` usa GPU si está disponible.
-- `ENABLE_EXTERNAL_FACTCHECK=true` activa verificación externa **local y sin API key** (Wikipedia pública + NLI local).
+- `ENABLE_EXTERNAL_FACTCHECK=true` (habilitada por defecto) activa verificación externa **local y sin API key** (Wikipedia pública + NLI local).
 - Modelos/umbrales se ajustan por `.env` (ver `config/settings.py`).
 
 ## Verificación de contenido (sin API key)

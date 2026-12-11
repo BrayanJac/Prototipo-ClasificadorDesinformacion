@@ -90,13 +90,13 @@ Variables relevantes:
 | Variable | Default | Nota |
 |---|---:|---|
 | `DEVICE` | `auto` | `auto` usa CUDA si está disponible |
-| `ENABLE_EXTERNAL_FACTCHECK` | `false` | Activa contraste externo local (Wikipedia + NLI), **sin API key** |
+| `ENABLE_EXTERNAL_FACTCHECK` | `true` | Activa contraste externo local (Wikipedia + NLI), **sin API key** |
 | `VISION_GEN_MODEL` | vacío | Ruta/id del modelo de generación (VideoMAE) |
 | `AUDIO_SYNTH_MODEL` | vacío | Ruta del checkpoint AASIST |
 | `WHISPER_MODEL` | `small` | Modelo de transcripción |
 | `TAU_MEDIO` / `TAU_ALTO` | `0.45` / `0.75` | Umbrales de decisión |
 
-Verificación externa (local, sin clave): al activar `ENABLE_EXTERNAL_FACTCHECK=true`, el sistema busca evidencia en Wikipedia y la evalúa con un modelo NLI local. No se usa ninguna API key.
+Verificación externa (local, sin clave): habilitada por defecto (`ENABLE_EXTERNAL_FACTCHECK=true`), el sistema busca evidencia en Wikipedia y la evalúa con un modelo NLI local. No se usa ninguna API key.
 
 ## CLI
 
