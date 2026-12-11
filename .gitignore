@@ -22,6 +22,7 @@ htmlcov/
 
 # Datos locales (videos, muestras, cache y expedientes).
 # Pueden contener informacion sensible: nunca se versionan.
+docs/
 data/
 models/
 *.pt
