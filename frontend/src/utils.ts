@@ -3,8 +3,8 @@ import type { Hybridization, RequestedMode } from "./types";
 export const RULES = ["R0", "R1a", "R1b", "R2", "R3", "R4", "R5", "R6", "R7"];
 
 export const MODE_LABEL: Record<RequestedMode, string> = {
-  "as-is": "Vista directa",
-  "to-be": "Vista con IA",
+  "as-is": "Matriz normal",
+  "to-be": "Matriz ampliada",
   both: "Comparar ambas",
 };
 

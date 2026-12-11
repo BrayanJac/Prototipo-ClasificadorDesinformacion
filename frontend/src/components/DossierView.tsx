@@ -28,7 +28,7 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
       <div className="summary-head">
         <div>
           <p className="eyebrow">
-            {dossier.mode === "As-Is" ? "Vista directa" : "Vista con IA"}
+            {dossier.mode === "As-Is" ? "Matriz normal" : "Matriz ampliada"}
           </p>
           <h2>{dossier.category_label}</h2>
         </div>
@@ -56,7 +56,7 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
           hint={
             dossier.rule_id !== "As-Is"
               ? `Regla ${dossier.rule_id}`
-              : "Vista directa"
+              : "Matriz normal"
           }
         />
         <Metric
@@ -71,9 +71,23 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
       </section>
 
       <section className="panel-block">
+        <h3>Detalles del archivo</h3>
+        <div className="meta-grid">
+          <Metric label="Archivo" value={meta.filename} />
+          <Metric label="Tamaño" value={formatBytes(meta.size_bytes)} />
+          <Metric
+            label="Duración"
+            value={formatDuration(meta.duration_seconds)}
+          />
+          <Metric label="Resolución" value={meta.resolution ?? "sin dato"} />
+<Metric label="Fecha" value={formatDate(dossier.generated_at)} />
+        </div>
+      </section>
+
+      <section className="panel-block">
         <div className="panel-block-head">
           <h3>Cómo se llegó al resultado</h3>
-          <span className="muted small">Vista con IA</span>
+          <span className="muted small">{dossier.mode === "As-Is" ? "Matriz normal" : "Matriz ampliada"}</span>
         </div>
         <RuleTrack ruleId={dossier.rule_id} />
         {dossier.rule_explanation ? (
@@ -328,26 +342,7 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
         ) : null}
       </section>
 
-      <section className="panel-block">
-        <h3>Detalles del archivo</h3>
-        <div className="meta-grid">
-          <Metric label="Archivo" value={meta.filename} />
-          <Metric label="Tamaño" value={formatBytes(meta.size_bytes)} />
-          <Metric
-            label="Duración"
-            value={formatDuration(meta.duration_seconds)}
-          />
-          <Metric label="Resolución" value={meta.resolution ?? "sin dato"} />
-          <Metric
-            label="SHA-256"
-            value={meta.sha256.slice(0, 16) + "?"}
-            hint={meta.sha256}
-          />
-          <Metric label="Fecha" value={formatDate(dossier.generated_at)} />
-        </div>
-      </section>
-
-      <section className="panel-block">
+            <section className="panel-block">
         <div className="panel-block-head">
           <h3>Detalle técnico (JSON)</h3>
           <div className="inline-row">

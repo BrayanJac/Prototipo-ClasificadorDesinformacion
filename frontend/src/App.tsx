@@ -118,7 +118,7 @@ function HistoryPanel({
                 >
                   <strong>{item.filename}</strong>
                   <span>
-                    {item.mode === "As-Is" ? "Vista directa" : "Vista con IA"} ?{" "}
+                    {item.mode === "As-Is" ? "Matriz normal" : "Matriz ampliada"} ?{" "}
                     {item.category_label}
                   </span>
                   <span>
@@ -168,7 +168,7 @@ function Workspace({
               className={index === active ? "tab tab-active" : "tab"}
               onClick={() => onSelect(index)}
             >
-              {dossier.mode === "As-Is" ? "Vista directa" : "Vista con IA"}
+              {dossier.mode === "As-Is" ? "Matriz normal" : "Matriz ampliada"}
               <span className="muted small">
                 {hybridizationLabel(dossier.hybridization)}
               </span>
@@ -186,38 +186,40 @@ function Workspace({
           <DossierView dossier={activeDossier} />
         </>
       ) : null}
-      {!loading && !activeDossier ? (
+            {!loading && !activeDossier ? (
         <div className="empty">
-          <h2>Elige un video para revisarlo</h2>
+          <p className="eyebrow">Análisis de desinformación audiovisual</p>
+          <h2>Revisa un video con la matriz de desinformación</h2>
           <p>
-            Sube un archivo o selecciona uno disponible. Te mostraremos si
-            parece real, editado o generado con IA, y un resumen fácil de
-            entender.
+            Sube un archivo o selecciona uno disponible. El sistema analiza el
+            contenido y genera un expediente con señales, confianza y una
+            conclusión clara.
           </p>
           <div className="empty-grid">
             <div>
-              <h3>Vista directa</h3>
+              <h3>Matriz normal</h3>
               <p>
-                Revisa el contenido con criterios de desinformación clásicos.
+                Evalúa el video con criterios clásicos de desinformación
+                (manipulación, contexto engañoso, suplantación, entre otros).
               </p>
             </div>
             <div>
-              <h3>Vista con IA</h3>
+              <h3>Matriz ampliada</h3>
               <p>
-                Además detecta señales de audio, imagen y montaje con
-                inteligencia artificial.
+                Incorpora hibridación tecnológica para identificar cómo
+                intervino la IA en el contenido.
               </p>
             </div>
             <div>
-              <h3>Resultado claro</h3>
+              <h3>Tipos de contenido (IA)</h3>
               <p>
-                Verás una conclusión, el nivel de confianza y las señales
-                encontradas.
+                <strong>Orgánico:</strong> sin intervención de IA.{" "}
+                <strong>Aumentado:</strong> contenido real editado o mejorado con IA.{" "}
+                <strong>Sintético:</strong> contenido generado principalmente por IA.
               </p>
             </div>
           </div>
-        </div>
-      ) : null}
+        </div>      ) : null}
     </section>
   );
 }
