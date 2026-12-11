@@ -49,52 +49,85 @@ _DEFAULT_ORIGINS = (
 
 OrchestratorFactory = Callable[[Settings], Orchestrator]
 
+TAGS = [
+    {
+        "name": "Sistema",
+        "description": "Estado del servicio y configuración efectiva.",
+    },
+    {
+        "name": "Videos",
+        "description": "Listado de videos disponibles en el directorio de datos.",
+    },
+    {
+        "name": "Análisis",
+        "description": "Ejecución del pipeline multimodal (visual, audio/AV y texto).",
+    },
+    {
+        "name": "Expedientes",
+        "description": "Consulta y descarga de expedientes JSON generados por el análisis.",
+    },
+]
+
 
 # ---------------------------------------------------------------------------
 # Modelos de la API
 # ---------------------------------------------------------------------------
 class AnalyzePathRequest(BaseModel):
-    path: str = Field(min_length=1)
-    mode: ModeValue = "both"
+    path: str = Field(
+        min_length=1,
+        description="Ruta relativa a DATA_DIR del video a analizar.",
+        examples=["samples/video1.mp4"],
+    )
+    mode: ModeValue = Field(
+        default="both",
+        description="Modo de evaluación: 'as-is' (manipulación), 'to-be' (generación sintética) o 'both' (ambos).",
+        examples=["both"],
+    )
 
 
 class VideoListItem(BaseModel):
-    name: str
-    path: str
-    size_bytes: int
-    modified_at: str | None = None
+    name: str = Field(description="Nombre del archivo de video.")
+    path: str = Field(description="Ruta relativa dentro de DATA_DIR.")
+    size_bytes: int = Field(description="Tamaño del archivo en bytes.")
+    modified_at: str | None = Field(
+        default=None, description="Fecha de última modificación (ISO 8601, UTC)."
+    )
 
 
 class DossierSummary(BaseModel):
-    id: str
-    filename: str
-    sha256: str
-    mode: str
-    category: str
-    category_label: str
-    hybridization: str | None = None
-    rule_id: str
-    confidence: float
-    confidence_level: str
-    requires_human_review: bool
-    generated_at: str
+    id: str = Field(description="Identificador del expediente.")
+    filename: str = Field(description="Nombre del video analizado.")
+    sha256: str = Field(description="Hash SHA-256 del video.")
+    mode: str = Field(description="Modo de evaluación (as-is / to-be).")
+    category: str = Field(description="Categoría To-Be (p. ej. synthetic/fabricated_content).")
+    category_label: str = Field(description="Etiqueta legible de la categoría.")
+    hybridization: str | None = Field(default=None, description="Regla de hibridación activada (R1a–R6).")
+    rule_id: str = Field(description="Identificador de la regla aplicada.")
+    confidence: float = Field(description="Confianza del resultado (0 a 1).")
+    confidence_level: str = Field(description="Nivel de confianza (low/medium/high).")
+    requires_human_review: bool = Field(description="Indica si se recomienda revisión humana.")
+    generated_at: str = Field(description="Fecha de generación del expediente (ISO 8601).")
 
 
 class AnalyzeResponse(BaseModel):
-    dossiers: list[dict[str, Any]]
-    saved: list[str]
+    dossiers: list[dict[str, Any]] = Field(
+        description="Expedientes generados (uno por modo solicitado)."
+    )
+    saved: list[str] = Field(
+        description="Rutas de los archivos JSON guardados en disco."
+    )
 
 
 class HealthResponse(BaseModel):
-    status: str
-    version: str
-    device: str
-    resolved_device: str
-    models_dir: str
-    save_dir: str
-    thresholds: dict[str, float]
-    dossier_count: int
-    models_configured: bool
+    status: str = Field(description="Estado del servicio.", examples=["ok"])
+    version: str = Field(description="Versión del prototipo.")
+    device: str = Field(description="Dispositivo configurado (auto/cpu/cuda).")
+    resolved_device: str = Field(description="Dispositivo resuelto efectivamente.")
+    models_dir: str = Field(description="Directorio de modelos.")
+    save_dir: str = Field(description="Directorio donde se guardan los expedientes.")
+    thresholds: dict[str, float] = Field(description="Umbrales activos del pipeline.")
+    dossier_count: int = Field(description="Cantidad de expedientes JSON almacenados.")
+    models_configured: bool = Field(description="Indica si hay modelos forenses configurados.")
 
 
 # ---------------------------------------------------------------------------
@@ -234,9 +267,20 @@ def create_app(
     ]
 
     app = FastAPI(
-        title="Prototipo de clasificacion de desinformacion audiovisual",
+        title="Prototipo de clasificación de desinformación audiovisual",
         version=__version__,
-        description="API REST para analisis As-Is/To-Be y expedientes JSON.",
+        summary="API para analizar videos y generar expedientes de evidencia.",
+        description=(
+            "API REST del prototipo de tesis para detectar manipulación/generación "
+            "sintética y verificar afirmaciones del audio.\n\n"
+            "**Flujo típico:**\n"
+            "1. Consultar `GET /api/health` para verificar el servicio.\n"
+            "2. Listar videos con `GET /api/videos` o subir uno nuevo.\n"
+            "3. Ejecutar análisis con `POST /api/analyze` (archivo) o `POST /api/analyze/path` (ruta existente).\n"
+            "4. Revisar el expediente en `GET /api/dossiers/{id}` o descargarlo.\n\n"
+            "Los resultados se guardan como expedientes JSON en disco (sin base de datos)."
+        ),
+        openapi_tags=TAGS,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -248,7 +292,13 @@ def create_app(
     app.state.settings = app_settings
     app.state.orchestrator_factory = factory
 
-    @app.get("/api/health", response_model=HealthResponse)
+    @app.get(
+        "/api/health",
+        response_model=HealthResponse,
+        tags=["Sistema"],
+        summary="Estado del servicio",
+        description="Devuelve la configuración efectiva, el dispositivo resuelto y la cantidad de expedientes guardados.",
+    )
     def health(request: Request) -> HealthResponse:
         current: Settings = request.app.state.settings
         return HealthResponse(
@@ -267,15 +317,37 @@ def create_app(
             ),
         )
 
-    @app.get("/api/videos", response_model=list[VideoListItem])
+    @app.get(
+        "/api/videos",
+        response_model=list[VideoListItem],
+        tags=["Videos"],
+        summary="Listar videos disponibles",
+        description="Lista los archivos de video encontrados dentro de `DATA_DIR` (recursivo).",
+    )
     def list_videos(request: Request) -> list[VideoListItem]:
         return _list_videos(request.app.state.settings)
 
-    @app.post("/api/analyze", response_model=AnalyzeResponse)
+    @app.post(
+        "/api/analyze",
+        response_model=AnalyzeResponse,
+        tags=["Análisis"],
+        summary="Analizar un video subido",
+        description=(
+            "Recibe un archivo de video, lo guarda en `UPLOADS_DIR` y ejecuta el pipeline multimodal. "
+            "Devuelve los expedientes generados y las rutas donde se guardaron."
+        ),
+        responses={
+            400: {"description": "Extensión de video no soportada."},
+            422: {"description": "Modo inválido."},
+        },
+    )
     async def analyze_upload(
         request: Request,
-        file: UploadFile = File(...),
-        mode: str = Form("both"),
+        file: UploadFile = File(..., description="Archivo de video a analizar (mp4, mkv, mov, webm, etc.)."),
+        mode: str = Form(
+            "both",
+            description="Modo de evaluación: as-is, to-be o both.",
+        ),
     ) -> AnalyzeResponse:
         current: Settings = request.app.state.settings
         _parse_modes(mode)
@@ -308,7 +380,21 @@ def create_app(
         )
         return response
 
-    @app.post("/api/analyze/path", response_model=AnalyzeResponse)
+    @app.post(
+        "/api/analyze/path",
+        response_model=AnalyzeResponse,
+        tags=["Análisis"],
+        summary="Analizar un video existente en DATA_DIR",
+        description=(
+            "Ejecuta el pipeline sobre un video que ya existe dentro de `DATA_DIR`. "
+            "Útil para reprocesar muestras sin volver a subirlas."
+        ),
+        responses={
+            400: {"description": "Ruta fuera de DATA_DIR o extensión no soportada."},
+            404: {"description": "Video no encontrado."},
+            422: {"description": "Modo inválido."},
+        },
+    )
     async def analyze_path(
         request: Request, payload: AnalyzePathRequest
     ) -> AnalyzeResponse:
@@ -322,9 +408,16 @@ def create_app(
             request.app.state.orchestrator_factory,
         )
 
-    @app.get("/api/dossiers", response_model=list[DossierSummary])
+    @app.get(
+        "/api/dossiers",
+        response_model=list[DossierSummary],
+        tags=["Expedientes"],
+        summary="Listar expedientes",
+        description="Devuelve un resumen de los expedientes JSON guardados, ordenados del más reciente al más antiguo.",
+    )
     def list_dossiers(
-        request: Request, limit: int = Query(50, ge=1, le=500)
+        request: Request,
+        limit: int = Query(50, ge=1, le=500, description="Máximo de expedientes a devolver."),
     ) -> list[DossierSummary]:
         current: Settings = request.app.state.settings
         directory = _dossiers_dir(current)
@@ -341,7 +434,16 @@ def create_app(
         summaries.sort(key=lambda item: item.generated_at, reverse=True)
         return summaries[:limit]
 
-    @app.get("/api/dossiers/{dossier_id}")
+    @app.get(
+        "/api/dossiers/{dossier_id}",
+        tags=["Expedientes"],
+        summary="Obtener un expediente",
+        description="Devuelve el expediente JSON completo por su identificador.",
+        responses={
+            400: {"description": "Identificador inválido."},
+            404: {"description": "Expediente no encontrado."},
+        },
+    )
     def get_dossier(request: Request, dossier_id: str) -> dict[str, Any]:
         current: Settings = request.app.state.settings
         path = _dossier_path(current, dossier_id)
@@ -354,7 +456,16 @@ def create_app(
                 status_code=500, detail="El expediente almacenado no es JSON valido."
             ) from exc
 
-    @app.get("/api/dossiers/{dossier_id}/download")
+    @app.get(
+        "/api/dossiers/{dossier_id}/download",
+        tags=["Expedientes"],
+        summary="Descargar expediente JSON",
+        description="Descarga el archivo JSON del expediente.",
+        responses={
+            400: {"description": "Identificador inválido."},
+            404: {"description": "Expediente no encontrado."},
+        },
+    )
     def download_dossier(request: Request, dossier_id: str) -> FileResponse:
         current: Settings = request.app.state.settings
         path = _dossier_path(current, dossier_id)
