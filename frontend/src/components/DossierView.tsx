@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../api";
 import type { Dossier } from "../types";
 import {
+  displayModelName,
   formatBytes,
   formatDate,
   formatDuration,
@@ -10,10 +11,53 @@ import {
   formatScore,
   hybridizationClass,
   hybridizationLabel,
+  sanitizeNote,
   statusClass,
 } from "../utils";
 import { Metric } from "./Metric";
 import { RuleTrack } from "./RuleTrack";
+
+function externalVerdict(status: string | null | undefined): {
+  label: string;
+  tone: string;
+} {
+  switch (status) {
+    case "true":
+      return {
+        label:
+          "Resultado final: respaldo encontrado (la evidencia apoya la afirmación)",
+        tone: "tag tag-ok",
+      };
+    case "false":
+      return {
+        label:
+          "Resultado final: refutación encontrada (la evidencia contradice la afirmación)",
+        tone: "tag tag-warn",
+      };
+    case "mixed":
+      return {
+        label: "Resultado final: evidencia mixta (hay apoyo y contradicción)",
+        tone: "tag tag-warn",
+      };
+    case "not_found":
+      return {
+        label: "Resultado final: sin evidencia concluyente",
+        tone: "tag",
+      };
+    case "error":
+      return {
+        label: "Resultado final: no se pudo completar la comprobación",
+        tone: "tag tag-warn",
+      };
+    case "disabled":
+      return {
+        label: "Resultado final: comprobación externa desactivada",
+        tone: "tag",
+      };
+    default:
+      return { label: "Resultado final: sin datos", tone: "tag" };
+  }
+}
 
 export function DossierView({ dossier }: { dossier: Dossier }) {
   const [jsonOpen, setJsonOpen] = useState(false);
@@ -22,6 +66,16 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
   const text = dossier.evidence.text;
   const external = dossier.evidence.external;
   const meta = dossier.video;
+  const verdict = externalVerdict(dossier.external_fact_status);
+
+  const visionModels = [vision.model_manip, vision.model_gen]
+    .filter(Boolean)
+    .map((m) => displayModelName(m))
+    .join(", ");
+  const audioModels = [audio.model_synth]
+    .filter(Boolean)
+    .map((m) => displayModelName(m))
+    .join(", ");
 
   return (
     <article className="dossier">
@@ -79,15 +133,56 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
             label="Duración"
             value={formatDuration(meta.duration_seconds)}
           />
-          <Metric label="Resolución" value={meta.resolution ?? "sin dato"} />
-<Metric label="Fecha" value={formatDate(dossier.generated_at)} />
+          <Metric label="Resolución" value={meta.resolution ?? "Sin dato"} />
+          <Metric label="Fecha" value={formatDate(dossier.generated_at)} />
         </div>
+      </section>
+
+      <section className="panel-block">
+        <h3>Estado del análisis</h3>
+        <p className="muted small">
+          Estado de los módulos que analizaron el video.
+        </p>
+        <div className="inline-row">
+          {dossier.agent_status &&
+          Object.keys(dossier.agent_status).length > 0 ? (
+            Object.entries(dossier.agent_status).map(([name, status]) => (
+              <span key={name} className={statusClass(status)}>
+                {name}: {status}
+              </span>
+            ))
+          ) : (
+            <span className="muted">Sin datos del análisis.</span>
+          )}
+        </div>
+        {dossier.warnings?.length ? (
+          <>
+            <h4>Avisos</h4>
+            <ul className="notes warning-list">
+              {dossier.warnings.map((warning, index) => (
+                <li key={`warn-${index}`}>{sanitizeNote(warning)}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+        {dossier.limitations?.length ? (
+          <>
+            <h4>Limitaciones</h4>
+            <ul className="notes">
+              {dossier.limitations.map((limit, index) => (
+                <li key={`limit-${index}`}>{sanitizeNote(limit)}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
       </section>
 
       <section className="panel-block">
         <div className="panel-block-head">
           <h3>Cómo se llegó al resultado</h3>
-          <span className="muted small">{dossier.mode === "As-Is" ? "Matriz normal" : "Matriz ampliada"}</span>
+          <span className="muted small">
+            {dossier.mode === "As-Is" ? "Matriz normal" : "Matriz ampliada"}
+          </span>
         </div>
         <RuleTrack ruleId={dossier.rule_id} />
         {dossier.rule_explanation ? (
@@ -110,7 +205,7 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
         {dossier.compatibility_notes?.length ? (
           <ul className="notes">
             {dossier.compatibility_notes.map((note, index) => (
-              <li key={`compat-${index}`}>{note}</li>
+              <li key={`compat-${index}`}>{sanitizeNote(note)}</li>
             ))}
           </ul>
         ) : null}
@@ -119,46 +214,53 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
       <section className="evidence-grid">
         <article className="evidence-card">
           <header>
-            <h3>Imagen y video</h3>
-            <span className="backend">{vision.backend}</span>
+            <h3>Señales visuales</h3>
+            <span className="backend">{displayModelName(vision.backend)}</span>
           </header>
           <div className="metrics">
             <Metric
-              label="Rostro alterado"
+              label="Manipulación detectada"
               value={formatScore(vision.s_man)}
-              hint="Señal de manipulación facial"
             />
             <Metric
-              label="Imagen generada por IA"
+              label="Generación por IA"
               value={formatScore(vision.s_gen)}
-              hint="Señal de generación artificial"
             />
             <Metric
-              label="Rostro visible"
-              value={formatPct(vision.face_coverage)}
+              label="Cobertura facial"
+              value={formatScore(vision.face_coverage)}
             />
             <Metric
-              label="Fotogramas revisados"
+              label="Fotogramas analizados"
               value={String(vision.frames_analyzed ?? 0)}
             />
           </div>
-          <p className="notes">
-            Escena real:{" "}
-            {vision.real_scene === null || vision.real_scene === undefined
-              ? "sin dato"
-              : vision.real_scene
-                ? "s?"
-                : "no"}
-          </p>
-          {vision.scene_is_static_generated ? (
-            <span className="tag tag-warn">
-              Escena fija (posible imagen generada)
+          <div className="inline-row">
+            <span className="tag">
+              Escena real:{" "}
+              {vision.real_scene === null || vision.real_scene === undefined
+                ? "sin dato"
+                : vision.real_scene
+                  ? "sí"
+                  : "no"}
             </span>
+            <span className="tag">
+              Escena estática generada:{" "}
+              {vision.scene_is_static_generated ? "sí" : "no"}
+            </span>
+          </div>
+          {visionModels ? (
+            <p className="muted small">Modelos: {visionModels}</p>
+          ) : null}
+          {vision.scene_is_static_generated ? (
+            <p className="tag tag-warn">
+              Parece una escena generada (no parece una grabación real)
+            </p>
           ) : null}
           {vision.notes?.length ? (
             <ul className="notes">
               {vision.notes.map((note, index) => (
-                <li key={`vn-${index}`}>{note}</li>
+                <li key={`vn-${index}`}>{sanitizeNote(note)}</li>
               ))}
             </ul>
           ) : null}
@@ -166,39 +268,47 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
 
         <article className="evidence-card">
           <header>
-            <h3>Audio y voz</h3>
-            <span className="backend">{audio.backend}</span>
+            <h3>Señales de audio</h3>
+            <span className="backend">{displayModelName(audio.backend)}</span>
           </header>
           <div className="metrics">
+            <Metric label="Audio sintético" value={formatScore(audio.s_aud)} />
             <Metric
-              label="Voz sintética"
-              value={formatScore(audio.s_aud)}
-              hint="Señal de voz generada/clonada"
-            />
-            <Metric
-              label="Sincronía voz-labios"
+              label="Sincronía labial"
               value={formatScore(audio.lip_sync_score)}
             />
             <Metric
-              label="Calidad del audio"
-              value={formatPct(audio.audio_quality)}
+              label="Calidad de audio"
+              value={formatScore(audio.audio_quality)}
             />
             <Metric
-              label="Voz detectada"
-              value={
-                audio.speech_detected === null ||
-                audio.speech_detected === undefined
-                  ? "sin dato"
-                  : audio.speech_detected
-                    ? "s?"
-                    : "no"
-              }
+              label="Anomalías detectadas"
+              value={String(audio.anomalies?.length ?? 0)}
             />
           </div>
+          <div className="inline-row">
+            <span className="tag">
+              Voz detectada:{" "}
+              {audio.speech_detected === null ||
+              audio.speech_detected === undefined
+                ? "sin dato"
+                : audio.speech_detected
+                  ? "sí"
+                  : "no"}
+            </span>
+            {audio.lip_sync_backend ? (
+              <span className="tag">
+                Sincronía: {displayModelName(audio.lip_sync_backend)}
+              </span>
+            ) : null}
+          </div>
+          {audioModels ? (
+            <p className="muted small">Modelos: {audioModels}</p>
+          ) : null}
           {audio.notes?.length ? (
             <ul className="notes">
               {audio.notes.map((note, index) => (
-                <li key={`an-${index}`}>{note}</li>
+                <li key={`an-${index}`}>{sanitizeNote(note)}</li>
               ))}
             </ul>
           ) : null}
@@ -209,7 +319,7 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
             <h3>Lo que se dice en el audio</h3>
             <span className="backend">
               {text.asr_backend
-                ? "Transcripción automática"
+                ? displayModelName(text.asr_backend)
                 : "Sin transcripción"}
             </span>
           </header>
@@ -240,7 +350,7 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
                     <em>
                       confianza {formatScore(claim.confidence)}
                       {claim.verifiable
-                        ? " ? se puede comprobar"
+                        ? " · se puede comprobar"
                         : " · difícil de comprobar"}
                     </em>
                   </li>
@@ -251,19 +361,26 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
           {text.notes?.length ? (
             <ul className="notes">
               {text.notes.map((note, index) => (
-                <li key={`tn-${index}`}>{note}</li>
+                <li key={`tn-${index}`}>{sanitizeNote(note)}</li>
               ))}
             </ul>
           ) : null}
         </article>
 
-        <article className="evidence-card">
+        <article className="evidence-card evidence-wide">
           <header>
             <h3>Comprobación en internet</h3>
             <span className={statusClass(external.status)}>
               {formatExternalStatus(external.status)}
             </span>
           </header>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            Se contrastan afirmaciones del audio con fuentes abiertas (Wikipedia
+            y noticias/GDELT) usando un modelo NLI local.
+          </p>
+          <div className="inline-row" style={{ marginBottom: 12 }}>
+            <span className={verdict.tone}>{verdict.label}</span>
+          </div>
           <div className="metrics">
             <Metric
               label="Frases consultadas"
@@ -273,14 +390,21 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
               label="Coincidencias encontradas"
               value={String(external.fact_check_hits?.length ?? 0)}
             />
+            <Metric
+              label="Resultado"
+              value={formatExternalStatus(external.status)}
+              hint="Apoyo, refutación, mixto o sin evidencia concluyente."
+            />
           </div>
           {external.fact_check_hits?.length ? (
             <ul className="claims">
               {external.fact_check_hits.map((hit, index) => (
                 <li key={`hit-${index}`}>
                   <span>
-                    {hit.rating ?? "evidencia"} ? {hit.publisher ?? "fuente"}
+                    <strong>{hit.rating ?? "evidencia"}</strong> ·{" "}
+                    {hit.publisher ?? "fuente"}
                   </span>
+                  <em>{hit.claim_text ?? ""}</em>
                   {hit.url ? (
                     <a href={hit.url} target="_blank" rel="noreferrer">
                       {hit.claim_reviewed ?? hit.url}
@@ -299,7 +423,7 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
           {external.notes?.length ? (
             <ul className="notes">
               {external.notes.map((note, index) => (
-                <li key={`en-${index}`}>{note}</li>
+                <li key={`en-${index}`}>{sanitizeNote(note)}</li>
               ))}
             </ul>
           ) : null}
@@ -307,42 +431,6 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
       </section>
 
       <section className="panel-block">
-        <h3>Estado del análisis</h3>
-        <div className="inline-row">
-          {dossier.agent_status &&
-          Object.keys(dossier.agent_status).length > 0 ? (
-            Object.entries(dossier.agent_status).map(([name, status]) => (
-              <span key={name} className={statusClass(status)}>
-                {name}: {status}
-              </span>
-            ))
-          ) : (
-            <span className="muted">Sin datos del análisis.</span>
-          )}
-        </div>
-        {dossier.warnings?.length ? (
-          <>
-            <h4>Avisos</h4>
-            <ul className="notes warning-list">
-              {dossier.warnings.map((warning, index) => (
-                <li key={`warn-${index}`}>{warning}</li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-        {dossier.limitations?.length ? (
-          <>
-            <h4>Limitaciones</h4>
-            <ul className="notes">
-              {dossier.limitations.map((limit, index) => (
-                <li key={`limit-${index}`}>{limit}</li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-      </section>
-
-            <section className="panel-block">
         <div className="panel-block-head">
           <h3>Detalle técnico (JSON)</h3>
           <div className="inline-row">
@@ -364,7 +452,9 @@ export function DossierView({ dossier }: { dossier: Dossier }) {
           </div>
         </div>
         {jsonOpen ? (
-          <pre className="json-view">{JSON.stringify(dossier, null, 2)}</pre>
+          <pre className="json-view">
+            {sanitizeNote(JSON.stringify(dossier, null, 2))}
+          </pre>
         ) : null}
       </section>
     </article>

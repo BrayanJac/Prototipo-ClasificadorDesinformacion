@@ -85,3 +85,28 @@ export function statusClass(status?: string | null): string {
   if (normalized === "skipped") return "tag agent-skipped";
   return "tag";
 }
+
+export function displayModelName(value: string | null | undefined): string {
+  if (!value) return "No disponible";
+  const parts = value
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const normalized = p.replaceAll("\\", "/");
+      const base = normalized.split("/").pop() || p;
+      return base;
+    });
+  const unique = [...new Set(parts)];
+  const joined = unique.join(", ");
+  return joined.length > 80 ? joined.slice(0, 77) + "..." : joined;
+}
+
+export function sanitizeNote(text: string): string {
+  if (!text) return text;
+  // Oculta rutas locales de modelos/archivos (Windows) sin tocar URLs.
+  return text.replace(/[A-Za-z]:\\[^\s,;"')\]]+/g, (m) => {
+    const base = m.replaceAll("\\", "/").split("/").pop();
+    return base || "modelo local";
+  });
+}
