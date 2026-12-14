@@ -148,8 +148,9 @@ class AudioAVAgent(BaseAgent):
                     model_errors.append(f"{name} ({type(exc).__name__}: {exc})")
 
             if model_scores:
-                # Fusion conservadora para deteccion: el maximo captura la senal
-                # mas fuerte entre detectores complementarios (AASIST/RawNet2).
+                # Fusion por maximo: el detector mas alto manda, como en el
+                # proyecto de referencia. El promedio aqui dejaba todas las
+                # muestras en zona gris (~0.5) y no producia reglas concluyentes.
                 s_aud = max(score for _, score, _ in model_scores)
                 backend = ModelBackend.PYTORCH
                 if len(model_scores) > 1:

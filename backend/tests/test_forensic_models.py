@@ -24,9 +24,14 @@ def test_aasist_default_config_matches_published_checkpoint():
     # Estos parametros no forman parte del state_dict: si no coinciden con el
     # checkpoint, load_state_dict(strict=True) sigue pasando pero el modelo
     # produce puntuaciones degeneradas.
-    assert DEFAULT_D_ARGS["first_conv"] == 128
-    assert DEFAULT_D_ARGS["pool_ratios"] == [0.5, 0.7, 0.5, 0.5]
-    assert DEFAULT_D_ARGS["temperatures"] == [2.0, 2.0, 100.0, 100.0]
+    # Valores del wrapper AASIST.py del proyecto de referencia, que es el que
+    # corresponde al checkpoint AASIST.pth incluido (mismo hash de archivo).
+    assert DEFAULT_D_ARGS["first_conv"] == 1024
+    assert DEFAULT_D_ARGS["filts"] == [
+        70, [1, 32], [32, 32], [32, 64], [64, 64], [64, 64], [64, 64]
+    ]
+    assert DEFAULT_D_ARGS["pool_ratios"] == [0.5, 0.5, 0.5]
+    assert DEFAULT_D_ARGS["temperatures"] == [2.0, 5.0, 10.0]
     assert DEFAULT_D_ARGS["nb_samp"] == NUM_SAMPLES == 64_600
 
 

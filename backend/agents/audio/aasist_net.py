@@ -4,19 +4,19 @@ Codigo adaptado de ``clovaai/aasist`` (MIT license, Copyright (c) 2021-present
 NAVER Corp.). Se vendoriza aqui porque el checkpoint ``AASIST.pth`` no es un
 modelo de Hugging Face ``transformers`` y requiere la clase ``Model`` original.
 
-El checkpoint ``SpeechAntiSpoofingBenchmarks/AASIST`` reproduce ASVspoof2019 LA
-con la configuracion publicada en su wrapper ``aasist.py``:
+El checkpoint ``AASIST.pth`` incluido corresponde a la configuracion publicada
+en el wrapper ``AASIST.py`` de ``clasificador-videos`` (mismo hash de archivo):
 
-- ``filts = [70, [1, 32], [32, 32], [32, 64], [64, 64]]``
+- ``filts = [70, [1, 32], [32, 32], [32, 64], [64, 64], [64, 64], [64, 64]]``
 - ``gat_dims = [64, 32]``
-- ``pool_ratios = [0.5, 0.7, 0.5, 0.5]``
-- ``temperatures = [2.0, 2.0, 100.0, 100.0]``
-- ``first_conv = 128`` y ``nb_samp = 64600`` (16 kHz)
+- ``pool_ratios = [0.5, 0.5, 0.5]``
+- ``temperatures = [2.0, 5.0, 10.0]``
+- ``first_conv = 1024`` y ``nb_samp = 64600`` (16 kHz)
 
-Estos parametros de configuracion NO forman parte del ``state_dict`` (los
-filtros sinc se calculan en ``__init__``), por lo que un ``load_state_dict``
-estricto no los valida; hay que replicar exactamente los del checkpoint o las
-puntuaciones quedan degeneradas.
+Estos parametros NO forman parte del ``state_dict`` (los filtros sinc se
+calculan en ``__init__`` y las temperaturas son atributos normales), por lo que
+un ``load_state_dict`` estricto no los valida. Usar otros valores deja los
+pesos aplicados sobre una arquitectura distinta y produce logits degenerados.
 
 La salida ``logits[:, 0]`` corresponde a ``spoof`` (voz sintetica) y
 ``logits[:, 1]`` a ``bona fide``, segun el wrapper oficial.
@@ -37,11 +37,11 @@ SAMPLE_RATE = 16_000
 NUM_SAMPLES = 64_600
 DEFAULT_D_ARGS: dict[str, Any] = {
     "nb_samp": NUM_SAMPLES,
-    "first_conv": 128,
-    "filts": [70, [1, 32], [32, 32], [32, 64], [64, 64]],
+    "first_conv": 1024,
+    "filts": [70, [1, 32], [32, 32], [32, 64], [64, 64], [64, 64], [64, 64]],
     "gat_dims": [64, 32],
-    "pool_ratios": [0.5, 0.7, 0.5, 0.5],
-    "temperatures": [2.0, 2.0, 100.0, 100.0],
+    "pool_ratios": [0.5, 0.5, 0.5],
+    "temperatures": [2.0, 5.0, 10.0],
 }
 
 
@@ -234,11 +234,11 @@ class GraphPool(nn.Module):
 
 class CONV(nn.Module):
     @staticmethod
-    def to_mel(hz: float) -> float:
-        return 2595 * np.log10(1 + hz / 700)
+    def to_mel(hz: Tensor) -> Tensor:
+        return 2595 * torch.log10(1 + hz / 700)
 
     @staticmethod
-    def to_hz(mel: float) -> float:
+    def to_hz(mel: Tensor) -> Tensor:
         return 700 * (10 ** (mel / 2595) - 1)
 
     def __init__(
@@ -274,25 +274,30 @@ class CONV(nn.Module):
         self.mask = mask
 
         nfft = 512
-        f = int(self.sample_rate / 2) * np.linspace(0, 1, int(nfft / 2) + 1)
+        f = int(self.sample_rate / 2) * torch.linspace(
+            0, 1, int(nfft / 2) + 1
+        )
         fmel = self.to_mel(f)
-        filbandwidthsmel = np.linspace(np.min(fmel), np.max(fmel), self.out_channels + 1)
+        filbandwidthsmel = torch.linspace(
+            float(torch.min(fmel)), float(torch.max(fmel)), self.out_channels + 1
+        )
         self.mel = self.to_hz(filbandwidthsmel)
         self.hsupp = torch.arange(
             -(self.kernel_size - 1) / 2, (self.kernel_size - 1) / 2 + 1
         )
         self.band_pass = torch.zeros(self.out_channels, self.kernel_size)
         for i in range(len(self.mel) - 1):
-            fmin = self.mel[i]
-            fmax = self.mel[i + 1]
-            hhigh = (2 * fmax / self.sample_rate) * np.sinc(
+            fmin = float(self.mel[i])
+            fmax = float(self.mel[i + 1])
+            hhigh = (2 * fmax / self.sample_rate) * torch.sinc(
                 2 * fmax * self.hsupp / self.sample_rate
             )
-            hlow = (2 * fmin / self.sample_rate) * np.sinc(
+            hlow = (2 * fmin / self.sample_rate) * torch.sinc(
                 2 * fmin * self.hsupp / self.sample_rate
             )
             hideal = hhigh - hlow
-            self.band_pass[i, :] = Tensor(np.hamming(self.kernel_size)) * Tensor(hideal)
+            window = torch.hamming_window(self.kernel_size, periodic=False)
+            self.band_pass[i, :] = window * hideal
 
     def forward(self, x: Tensor, mask: bool = False) -> Tensor:
         band_pass_filter = self.band_pass.clone().to(x.device)
