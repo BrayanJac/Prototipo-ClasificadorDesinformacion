@@ -99,7 +99,17 @@ class AudioAVAgent(BaseAgent):
         # Si el usuario configuro un checkpoint explicito, priorizarlo pero
         # mantener RawNet2 como segundo detector si esta disponible.
         model_scores: list[tuple[str, float, str]] = []  # (name, score, path)
+        excluded_scores: list[tuple[str, float, str]] = []
         model_errors: list[str] = []
+        # Calibración: un detector saturado (spoof≈1 para todas las clases)
+        # no aporta discriminación y no debe dominar la fusión por máximo.
+        excluded_audio = {
+            name.strip().lower()
+            for name in str(
+                getattr(context.settings, "unreliable_audio_models", "") or ""
+            ).split(",")
+            if name.strip()
+        }
         if not speech:
             s_aud = None
             notes.append("No se detecto habla util; S_aud no se estima.")
@@ -130,8 +140,19 @@ class AudioAVAgent(BaseAgent):
                             else _classify_aasist(samples, sample_rate, checkpoint)
                         )
                         label = "RawNet2" if is_rawnet else "AASIST"
+                        note = f"Modelo de audio ({label}): {checkpoint}. score={score:.4f}"
+                        if label.lower() in excluded_audio:
+                            note += (
+                                " | Excluido de S_aud por calibración: detector "
+                                "saturado/fuera de dominio en las muestras de tesis "
+                                "(spoof≈1 también en videos orgánicos). Se conserva "
+                                "como evidencia, no como señal decisoria."
+                            )
+                            notes.append(note)
+                            excluded_scores.append((label, float(score), str(checkpoint)))
+                            continue
+                        notes.append(note)
                         model_scores.append((label, float(score), str(checkpoint)))
-                        notes.append(f"Modelo de audio ({label}): {checkpoint}. score={score:.4f}")
                     else:
                         from transformers import pipeline
 
@@ -159,6 +180,15 @@ class AudioAVAgent(BaseAgent):
                         + ", ".join(f"{n}={s:.4f}" for n, s, _ in model_scores)
                         + f" -> {s_aud:.4f}."
                     )
+            elif excluded_scores:
+                # Todos los detectores disponibles quedaron fuera por calibración.
+                # No inventar una señal heurística: S_aud queda como no disponible.
+                s_aud = None
+                notes.append(
+                    "S_aud no estimado: los detectores disponibles fueron excluidos "
+                    "por calibración; se conservan sus puntuaciones como evidencia."
+                )
+                warnings.append("Detectores de audio excluidos por calibración.")
             elif model_errors:
                 message = "Fallo de modelos de audio: " + "; ".join(model_errors)
                 if not context.settings.allow_heuristic_fallback:

@@ -20,6 +20,19 @@ from agents.audio.audio_av_agent import _is_aasist_checkpoint, _prepare_aasist_i
 from agents.vision.vision_agent import _is_videomae_model
 
 
+def test_default_audio_calibration_excludes_saturated_rawnet2():
+    # RawNet2 da spoof≈1 tanto en videos sintéticos como orgánicos de la tesis;
+    # por defecto se reporta como evidencia pero no decide S_aud.
+    from config.settings import Settings
+
+    excluded = {
+        name.strip().lower()
+        for name in Settings().unreliable_audio_models.split(",")
+        if name.strip()
+    }
+    assert "rawnet2" in excluded
+
+
 def test_aasist_default_config_matches_published_checkpoint():
     # Estos parametros no forman parte del state_dict: si no coinciden con el
     # checkpoint, load_state_dict(strict=True) sigue pasando pero el modelo

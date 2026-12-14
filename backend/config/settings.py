@@ -103,6 +103,10 @@ class Settings(BaseSettings):
     vision_gen_model: str = ""
     audio_synth_model: str = ""
     audio_rawnet_model: str = ""
+    # Calibración de detectores de audio (ver docs/funcionamiento_sistema.md):
+    # modelos saturados o fuera de dominio se reportan como evidencia, pero no
+    # pueden decidir S_aud. RawNet2 da spoof≈1 incluso en videos orgánicos.
+    unreliable_audio_models: str = "rawnet2"
     vision_xception_model: str = ""
     vision_effort_model: str = ""
     vision_lipforensics_model: str = ""
@@ -274,6 +278,7 @@ class Settings(BaseSettings):
             "vision_gen": self.vision_gen_model or None,
             "audio_synth": self.audio_synth_model or None,
             "audio_rawnet": self.audio_rawnet_model or None,
+            "audio_unreliable": self.unreliable_audio_models or None,
             "vision_xception": self.vision_xception_model or None,
             "vision_effort": self.vision_effort_model or None,
             "vision_lipforensics": self.vision_lipforensics_model or None,
@@ -287,6 +292,7 @@ class Settings(BaseSettings):
             "device": self.device,
             "resolved_device": self.resolved_device,
             "models": self.models(),
+            "audio_unreliable": self.unreliable_audio_models,
             "sample_fps": self.sample_fps,
             "max_frames": self.max_frames,
             "audio_sample_rate": self.audio_sample_rate,
@@ -314,6 +320,13 @@ class Settings(BaseSettings):
                 "sample_fps": self.sample_fps,
                 "max_frames": self.max_frames,
                 "audio_sample_rate": self.audio_sample_rate,
+            },
+            "audio_calibration": {
+                "excluded_from_s_aud": [
+                    name.strip().lower()
+                    for name in self.unreliable_audio_models.split(",")
+                    if name.strip()
+                ]
             },
             "external": {
                 "enabled": self.enable_external_factcheck,
