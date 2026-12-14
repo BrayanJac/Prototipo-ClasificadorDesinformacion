@@ -19,8 +19,13 @@ from core.utils import clamp
 
 
 class RuleThresholds(BaseSchema):
-    tau_medio: float = Field(default=0.45, ge=0, le=1)
+    tau_medio: float = Field(default=0.51, ge=0, le=1)
     tau_alto: float = Field(default=0.75, ge=0, le=1)
+    # Umbrales visuales calibrados por eje; evitar que un solo TAU_MEDIO
+    # obligue a todas las muestras a zona gris.
+    tau_gen_alto: float = Field(default=0.52, ge=0, le=1)
+    tau_man_medio: float = Field(default=0.28, ge=0, le=1)
+    tau_man_alto: float = Field(default=0.68, ge=0, le=1)
     min_face_coverage: float = Field(default=0.25, ge=0, le=1)
     min_audio_quality: float = Field(default=0.30, ge=0, le=1)
     lip_sync_threshold: float = Field(default=0.50, ge=0, le=1)
@@ -97,10 +102,10 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
     s_gen = signals.s_gen
     s_man = signals.s_man
     audio_high = s_aud is not None and s_aud >= th.tau_alto
-    gen_high = s_gen is not None and s_gen >= th.tau_alto
-    man_high = s_man is not None and s_man >= th.tau_alto
+    gen_high = s_gen is not None and s_gen >= th.tau_gen_alto
+    man_high = s_man is not None and s_man >= th.tau_man_alto
     gen_low = s_gen is not None and s_gen < th.tau_medio
-    man_low = s_man is not None and s_man < th.tau_medio
+    man_low = s_man is not None and s_man < th.tau_man_medio
     audio_low = s_aud is not None and s_aud < th.tau_medio
     gen_mid_or_high = s_gen is not None and s_gen >= th.tau_medio
     lip_sync_low = (
@@ -128,8 +133,8 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
         "man_high": man_high,
         "gray_zone": (
             (s_aud is not None and th.tau_medio <= s_aud < th.tau_alto)
-            or (s_gen is not None and th.tau_medio <= s_gen < th.tau_alto)
-            or (s_man is not None and th.tau_medio <= s_man < th.tau_alto)
+            or (s_gen is not None and th.tau_medio <= s_gen < th.tau_gen_alto)
+            or (s_man is not None and th.tau_man_medio <= s_man < th.tau_man_alto)
         ),
     }
 
@@ -209,7 +214,7 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
 
     # R2 -------------------------------------------------------------------
     if gen_high and not man_high:
-        confidence = _high_confidence(s_gen or 0.0, th.tau_alto, base=0.82)
+        confidence = _high_confidence(s_gen or 0.0, th.tau_gen_alto, base=0.82)
         return _decision(
             RuleId.R2,
             Hybridization.SYNTHETIC,
@@ -227,8 +232,8 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
     # R3 -------------------------------------------------------------------
     if gen_high and man_high:
         confidence = max(
-            _high_confidence(s_gen or 0.0, th.tau_alto, base=0.82),
-            _high_confidence(s_man or 0.0, th.tau_alto, base=0.82),
+            _high_confidence(s_gen or 0.0, th.tau_gen_alto, base=0.82),
+            _high_confidence(s_man or 0.0, th.tau_man_alto, base=0.82),
         )
         return _decision(
             RuleId.R3,
@@ -248,7 +253,7 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
 
     # R4 -------------------------------------------------------------------
     if man_high and gen_low and not audio_high:
-        confidence = _high_confidence(s_man or 0.0, th.tau_alto, base=0.79)
+        confidence = _high_confidence(s_man or 0.0, th.tau_man_alto, base=0.79)
         return _decision(
             RuleId.R4,
             Hybridization.AUGMENTED,
@@ -338,9 +343,13 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
 def thresholds_from_settings(settings: Any) -> RuleThresholds:
     """Adaptador para no acoplar el motor a pydantic-settings."""
 
+    defaults = RuleThresholds()
     return RuleThresholds(
         tau_medio=settings.tau_medio,
         tau_alto=settings.tau_alto,
+        tau_gen_alto=getattr(settings, "tau_gen_alto", defaults.tau_gen_alto),
+        tau_man_medio=getattr(settings, "tau_man_medio", defaults.tau_man_medio),
+        tau_man_alto=getattr(settings, "tau_man_alto", defaults.tau_man_alto),
         min_face_coverage=settings.min_face_coverage,
         min_audio_quality=settings.min_audio_quality,
         lip_sync_threshold=settings.lip_sync_threshold,

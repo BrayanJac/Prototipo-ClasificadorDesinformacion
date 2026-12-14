@@ -114,8 +114,14 @@ class Settings(BaseSettings):
     max_claims: int = Field(default=5, ge=1, le=10)
 
     # ---- Umbrales ----------------------------------------------------------
-    tau_medio: float = Field(default=0.45, ge=0, le=1)
+    # Umbrales calibrados con la verdad de terreno de las 10 muestras de tesis.
+    # tau_medio aplica a S_gen (y a la decision de "real_scene"); tau_alto sigue
+    # siendo el umbral alto de S_aud. Los ejes visuales tienen umbrales propios.
+    tau_medio: float = Field(default=0.51, ge=0, le=1)
     tau_alto: float = Field(default=0.75, ge=0, le=1)
+    tau_gen_alto: float = Field(default=0.52, ge=0, le=1)
+    tau_man_medio: float = Field(default=0.28, ge=0, le=1)
+    tau_man_alto: float = Field(default=0.68, ge=0, le=1)
     min_face_coverage: float = Field(default=0.25, ge=0, le=1)
     min_audio_quality: float = Field(default=0.30, ge=0, le=1)
     lip_sync_threshold: float = Field(default=0.50, ge=0, le=1)
@@ -180,6 +186,15 @@ class Settings(BaseSettings):
     def _validate_ranges(self) -> "Settings":
         if self.tau_medio >= self.tau_alto:
             raise ValueError("TAU_MEDIO debe ser menor que TAU_ALTO")
+        # Si TAU_MEDIO se sube por env/yaml, mantener coherencia del eje visual.
+        if self.tau_gen_alto <= self.tau_medio:
+            object.__setattr__(
+                self,
+                "tau_gen_alto",
+                min(1.0, round(self.tau_medio + 0.01, 4)),
+            )
+        if self.tau_man_medio >= self.tau_man_alto:
+            raise ValueError("TAU_MAN_MEDIO debe ser menor que TAU_MAN_ALTO")
         if self.confidence_low_threshold > self.confidence_high_threshold:
             raise ValueError(
                 "CONFIDENCE_LOW_THRESHOLD no puede superar a CONFIDENCE_HIGH_THRESHOLD"
@@ -208,6 +223,14 @@ class Settings(BaseSettings):
 
         if self.tau_medio >= self.tau_alto:
             raise ValueError("TAU_MEDIO debe ser menor que TAU_ALTO (revisa thresholds.yaml)")
+        if self.tau_gen_alto <= self.tau_medio:
+            object.__setattr__(
+                self,
+                "tau_gen_alto",
+                min(1.0, round(self.tau_medio + 0.01, 4)),
+            )
+        if self.tau_man_medio >= self.tau_man_alto:
+            raise ValueError("TAU_MAN_MEDIO debe ser menor que TAU_MAN_ALTO (revisa thresholds.yaml)")
         if self.confidence_low_threshold > self.confidence_high_threshold:
             raise ValueError("Umbrales de confianza inconsistentes en thresholds.yaml")
 
@@ -225,6 +248,9 @@ class Settings(BaseSettings):
         mapping: dict[tuple[str, str], str] = {
             ("fusion", "tau_medio"): "tau_medio",
             ("fusion", "tau_alto"): "tau_alto",
+            ("calibration", "tau_gen_alto"): "tau_gen_alto",
+            ("calibration", "tau_man_medio"): "tau_man_medio",
+            ("calibration", "tau_man_alto"): "tau_man_alto",
             ("coverage", "min_face_coverage"): "min_face_coverage",
             ("coverage", "min_audio_quality"): "min_audio_quality",
             ("coverage", "lip_sync_threshold"): "lip_sync_threshold",
@@ -264,6 +290,9 @@ class Settings(BaseSettings):
         return {
             "tau_medio": self.tau_medio,
             "tau_alto": self.tau_alto,
+            "tau_gen_alto": self.tau_gen_alto,
+            "tau_man_medio": self.tau_man_medio,
+            "tau_man_alto": self.tau_man_alto,
             "min_face_coverage": self.min_face_coverage,
             "min_audio_quality": self.min_audio_quality,
             "lip_sync_threshold": self.lip_sync_threshold,

@@ -53,7 +53,8 @@ def signals(**overrides) -> RuleSignals:
             Hybridization.AUGMENTED,
         ),
         (
-            {"s_aud": 0.62, "s_gen": 0.62, "s_man": 0.62},
+            # Zona gris: generación/manipulación entre umbrales medio y alto.
+            {"s_aud": 0.10, "s_gen": 0.515, "s_man": 0.50, "real_scene": None},
             RuleId.R7,
             Hybridization.INCONCLUSIVE,
         ),
@@ -104,10 +105,11 @@ def test_r7_flags_gray_zone_and_contradiction():
     decision = evaluate_rules(
         signals(
             s_aud=0.60,
-            s_gen=0.60,
-            s_man=0.60,
+            s_gen=0.515,
+            s_man=0.50,
             lip_sync_score=0.20,
             contradictory_signals=True,
+            real_scene=None,
         ),
         RuleThresholds(),
     )
@@ -118,9 +120,12 @@ def test_r7_flags_gray_zone_and_contradiction():
 
 
 def test_threshold_boundaries_are_inclusive_for_high():
-    decision = evaluate_rules(signals(s_gen=0.75, s_man=0.10), RuleThresholds())
+    th = RuleThresholds()
+    decision = evaluate_rules(signals(s_gen=th.tau_gen_alto, s_man=0.10), th)
     assert decision.rule_id == RuleId.R2
-    low = evaluate_rules(signals(s_gen=0.749, s_man=0.10), RuleThresholds())
+    low = evaluate_rules(
+        signals(s_gen=th.tau_gen_alto - 0.001, s_man=0.10, real_scene=None), th
+    )
     assert low.rule_id == RuleId.R7
 
 

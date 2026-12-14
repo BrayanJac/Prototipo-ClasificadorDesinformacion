@@ -7,9 +7,19 @@
 version: 1
 
 fusion:
-  # Zona gris [TAU_MEDIO, TAU_ALTO)
-  tau_medio: 0.45
+  # Zona gris de S_aud: [TAU_MEDIO, TAU_ALTO)
+  tau_medio: 0.51
   tau_alto: 0.75
+
+# Umbrales visuales calibrados con la verdad de terreno (10 muestras).
+# No son validados estadísticamente: deben revisarse al ampliar la muestra.
+calibration:
+  # Generación visual: por encima de 0.52 se considera señal alta.
+  tau_gen_alto: 0.52
+  # Manipulación visual: 0.28 separa orgánicos de sintéticos/aumentados;
+  # 0.68 separa aumentados del resto en este conjunto pequeño.
+  tau_man_medio: 0.28
+  tau_man_alto: 0.68
 
 coverage:
   # Cobertura facial minima para considerar usable la evidencia visual.
