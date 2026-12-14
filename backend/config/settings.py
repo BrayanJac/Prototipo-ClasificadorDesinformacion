@@ -107,7 +107,7 @@ class Settings(BaseSettings):
     vision_effort_model: str = ""
     vision_lipforensics_model: str = ""
     allow_heuristic_fallback: bool = True
-    max_claims: int = Field(default=2, ge=1, le=10)
+    max_claims: int = Field(default=5, ge=1, le=10)
 
     # ---- Umbrales ----------------------------------------------------------
     tau_medio: float = Field(default=0.45, ge=0, le=1)
@@ -130,10 +130,10 @@ class Settings(BaseSettings):
     enable_external_factcheck: bool = True
     external_timeout_seconds: float = Field(default=10, gt=0)
     external_cache_ttl_hours: float = Field(default=168, ge=0)
-    external_max_claims: int = Field(default=2, ge=1, le=10)
+    external_max_claims: int = Field(default=5, ge=1, le=10)
     # Verificacion local sin API key (Wikipedia + NLI)
-    fact_retrieval_lang: str = "es"
-    fact_retrieval_max_results: int = Field(default=5, ge=1, le=10)
+    fact_retrieval_lang: str = "es,en"
+    fact_retrieval_max_results: int = Field(default=8, ge=1, le=15)
     fact_nli_model: str = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
     fact_rerank_model: str = "BAAI/bge-m3"
     fact_use_reranker: bool = False
