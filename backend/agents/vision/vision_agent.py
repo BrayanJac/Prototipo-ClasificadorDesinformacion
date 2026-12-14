@@ -257,6 +257,13 @@ class VisionAgent(BaseAgent):
                 "Resultado visual degradado: la heurística no sustituye a un modelo "
                 "forense entrenado."
             )
+        manip_model_name = manip_model or None
+        if manip_scores:
+            manip_model_name = ", ".join(name for name, _ in manip_scores)
+        gen_model_name = gen_model or None
+        if gen_scores:
+            gen_model_name = ", ".join(name for name, _ in gen_scores)
+
         return (
             VisionEvidence(
                 s_man=round(clamp(s_man), 4) if s_man is not None else None,
@@ -266,8 +273,8 @@ class VisionAgent(BaseAgent):
                 scene_is_static_generated=scene_is_static_generated,
                 alert_regions=regions,
                 backend=backend,
-                model_manip=manip_model or None,
-                model_gen=gen_model or None,
+                model_manip=manip_model_name,
+                model_gen=gen_model_name,
                 frames_analyzed=len(loaded),
                 notes=notes,
             ),

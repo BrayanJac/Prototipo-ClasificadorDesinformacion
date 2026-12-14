@@ -228,8 +228,12 @@ class AudioAVAgent(BaseAgent):
             )
 
         model_synth = model_id or None
-        if model_scores:
-            model_synth = ", ".join(path for _, _, path in model_scores)
+        evaluated = [(label, path) for label, _, path in model_scores] + [
+            (f"{label} (excluido por calibración)", path)
+            for label, _, path in excluded_scores
+        ]
+        if evaluated:
+            model_synth = ", ".join(f"{label}: {path}" for label, path in evaluated)
 
         return (
             AudioEvidence(
