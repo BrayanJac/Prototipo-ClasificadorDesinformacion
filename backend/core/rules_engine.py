@@ -42,6 +42,8 @@ class RuleSignals(BaseSchema):
     real_scene: bool | None = None
     critical_failure: bool = False
     contradictory_signals: bool = False
+    # Señal D3 integrada al canal S_gen (se conserva para trazabilidad).
+    s_gen_d3: float | None = Field(default=None, ge=0, le=1)
 
 
 def _fmt(value: float | None) -> str:
@@ -136,6 +138,9 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             or (s_gen is not None and th.tau_medio <= s_gen < th.tau_gen_alto)
             or (s_man is not None and th.tau_man_medio <= s_man < th.tau_man_alto)
         ),
+        # D3 (integrado): score propio registrado para trazabilidad; su efecto entra por S_gen.
+        "s_gen_d3": signals.s_gen_d3,
+        "d3_used": signals.s_gen_d3 is not None,
     }
 
     # R0 -------------------------------------------------------------------

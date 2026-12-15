@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from pathlib import Path
 from typing import Any
 
 from agents.audio.audio_av_agent import AudioAVAgent
@@ -101,6 +102,9 @@ class Orchestrator:
             warnings=_dedupe(warnings),
         )
         statuses = {name: run.report.status for name, run in runs.items()}
+
+        # Detector D3 integrado: aporta señal de generación y se fusiona en S_gen.
+        self._run_d3_detector(context, evidence, warnings)
 
         rule_signals = self._rule_signals(evidence)
         threshold_watch = Stopwatch()
@@ -215,6 +219,58 @@ class Orchestrator:
             executor.shutdown(wait=False, cancel_futures=True)
         return runs
 
+    def _run_d3_detector(self, context: AgentContext, evidence: EvidenceBundle, warnings: list[str]) -> None:
+        """Ejecuta D3 y fusiona su score en la señal de generación visual (S_gen)."""
+        if not getattr(self.settings, "enable_d3", False):
+            return
+        try:
+            try:
+                from backend.models.vision.d3_detector import D3Detector
+            except ImportError:
+                from models.vision.d3_detector import D3Detector
+
+            d3 = D3Detector(
+                repo_root=Path(self.settings.d3_repo_path),
+                checkpoint_path=Path(self.settings.d3_checkpoint),
+                device=self.settings.resolved_device,
+                arch=getattr(self.settings, "d3_arch", "CLIP:ViT-L/14"),
+                enabled=True,
+            )
+            frame_paths = [Path(f.path) for f in (context.preprocess.frames or [])]
+            result = d3.predict_frames(frame_paths, max_frames=int(getattr(self.settings, "d3_max_frames", 8)))
+            evidence.vision.s_gen_d3 = result.score
+            evidence.vision.model_gen_d3 = result.model_name
+            evidence.vision.notes.extend([f"[D3] {n}" for n in result.notes])
+
+            if result.score is None:
+                detail = result.notes[-1] if result.notes else "sin detalle"
+                warnings.append(f"D3 no produjo score: {detail}")
+                return
+
+            previous_s_gen = evidence.vision.s_gen
+            if previous_s_gen is None:
+                evidence.vision.s_gen = float(result.score)
+                evidence.vision.notes.append(
+                    f"[D3] S_gen establecido por D3={result.score:.4f} (sin S_gen previo)."
+                )
+            else:
+                fused = max(float(previous_s_gen), float(result.score))
+                evidence.vision.s_gen = fused
+                evidence.vision.notes.append(
+                    f"[D3] S_gen fusionado por máximo: previo={previous_s_gen:.4f}, D3={result.score:.4f} -> {fused:.4f}."
+                )
+
+            # Registrar D3 como modelo de generación usado.
+            if evidence.vision.model_gen:
+                if "D3" not in evidence.vision.model_gen:
+                    evidence.vision.model_gen = f"{evidence.vision.model_gen}+D3"
+            else:
+                evidence.vision.model_gen = result.model_name
+
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"D3 falló: {type(exc).__name__}: {exc}")
+            evidence.vision.notes.append(f"[D3] Error: {type(exc).__name__}: {exc}")
+
     def _rule_signals(self, evidence: EvidenceBundle) -> RuleSignals:
         return RuleSignals(
             s_aud=evidence.audio.s_aud,
@@ -224,6 +280,7 @@ class Orchestrator:
             face_coverage=evidence.vision.face_coverage,
             audio_quality=evidence.audio.audio_quality,
             real_scene=evidence.vision.real_scene,
+            s_gen_d3=evidence.vision.s_gen_d3,
         )
 
     def _classification_signals(

@@ -171,6 +171,7 @@ class AlertRegion(BaseSchema):
 class VisionEvidence(BaseSchema):
     s_man: float | None = Field(default=None, ge=0, le=1)
     s_gen: float | None = Field(default=None, ge=0, le=1)
+    s_gen_d3: float | None = Field(default=None, ge=0, le=1)
     face_coverage: float | None = Field(default=None, ge=0, le=1)
     real_scene: bool | None = None
     scene_is_static_generated: bool = False
@@ -178,6 +179,7 @@ class VisionEvidence(BaseSchema):
     backend: ModelBackend = ModelBackend.NONE
     model_manip: str | None = None
     model_gen: str | None = None
+    model_gen_d3: str | None = None
     frames_analyzed: int = Field(default=0, ge=0)
     notes: list[str] = Field(default_factory=list)
 

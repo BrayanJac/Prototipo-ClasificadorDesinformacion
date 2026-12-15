@@ -1,10 +1,10 @@
-"""Configuracion centralizada con pydantic-settings y fallback sin dependencia.
+"""Configuración centralizada con pydantic-settings y fallback sin dependencia.
 
 Precedencia:
 1. Variables de entorno reales.
 2. Archivo ``.env``.
 3. ``config/thresholds.yaml`` para umbrales no definidos por entorno.
-4. Defaults declarados aqui.
+4. Defaults declarados aquí.
 """
 
 from __future__ import annotations
@@ -103,15 +103,22 @@ class Settings(BaseSettings):
     vision_gen_model: str = ""
     audio_synth_model: str = ""
     audio_rawnet_model: str = ""
-    # Calibración de detectores de audio (ver docs/funcionamiento_sistema.md):
+    # Calibraci?n de detectores de audio (ver docs/funcionamiento_sistema.md):
     # modelos saturados o fuera de dominio se reportan como evidencia, pero no
-    # pueden decidir S_aud. RawNet2 da spoof≈1 incluso en videos orgánicos.
+    # pueden decidir S_aud. RawNet2 da spoof~1 incluso en videos org?nicos.
     unreliable_audio_models: str = "rawnet2"
     vision_xception_model: str = ""
     vision_effort_model: str = ""
     vision_lipforensics_model: str = ""
     allow_heuristic_fallback: bool = True
     max_claims: int = Field(default=5, ge=1, le=10)
+
+    # ---- Detector D3 (generación visual, integrado) ------------------------
+    enable_d3: bool = True
+    d3_repo_path: Path = Path("models/external/D3")
+    d3_checkpoint: Path = Path("models/external/D3/ckpt/classifier.pth")
+    d3_arch: str = "CLIP:ViT-L/14"
+    d3_max_frames: int = Field(default=8, ge=1, le=64)
 
     # ---- Umbrales ----------------------------------------------------------
     # Umbrales calibrados con la verdad de terreno de las 10 muestras de tesis.
@@ -206,7 +213,16 @@ class Settings(BaseSettings):
 
         root = Path(self.project_root).expanduser().resolve()
         object.__setattr__(self, "project_root", root)
-        for field_name in ("data_dir", "cache_dir", "output_dir", "uploads_dir", "thresholds_file", "models_dir"):
+        for field_name in (
+            "data_dir",
+            "cache_dir",
+            "output_dir",
+            "uploads_dir",
+            "thresholds_file",
+            "models_dir",
+            "d3_repo_path",
+            "d3_checkpoint",
+        ):
             value = Path(getattr(self, field_name)).expanduser()
             if not value.is_absolute():
                 value = (root / value).resolve()
@@ -313,6 +329,7 @@ class Settings(BaseSettings):
             "vision_lipforensics": self.vision_lipforensics_model or None,
             "fact_nli": self.fact_nli_model or None,
             "fact_rerank": self.fact_rerank_model or None,
+            "d3": str(self.d3_checkpoint) if self.enable_d3 else None,
         }
 
     def config_fingerprint(self) -> str:
@@ -325,6 +342,7 @@ class Settings(BaseSettings):
             "sample_fps": self.sample_fps,
             "max_frames": self.max_frames,
             "audio_sample_rate": self.audio_sample_rate,
+            "d3_enabled": self.enable_d3,
         }
         return stable_hash(payload)[:16]
 
@@ -360,6 +378,13 @@ class Settings(BaseSettings):
             "external": {
                 "enabled": self.enable_external_factcheck,
                 "mode": "local_wikipedia_nli",
+            },
+            "d3": {
+                "enabled": self.enable_d3,
+                "repo": str(self.d3_repo_path),
+                "checkpoint": str(self.d3_checkpoint),
+                "arch": self.d3_arch,
+                "max_frames": self.d3_max_frames,
             },
             "config_fingerprint": self.config_fingerprint(),
         }
