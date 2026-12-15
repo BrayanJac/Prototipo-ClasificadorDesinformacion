@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, test, main]
+  pull_request:
+    branches: [dev, test, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Puerta de promocion entre ramas:
+  #   feature/* -> dev -> test -> main
+  #   hotfix/*  -> main
+  # Este check debe marcarse como obligatorio en la proteccion de ramas.
+  # ---------------------------------------------------------------------------
+  branch-policy:
+    name: Validate promotion path
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check branch promotion rules
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "Evento '${{ github.event_name }}': no se valida promocion (solo PRs)."
+            exit 0
+          fi
+
+          BASE="${{ github.base_ref }}"
+          HEAD="${{ github.head_ref }}"
+          echo "Pull request: ${HEAD} -> ${BASE}"
+
+          case "$BASE" in
+            dev)
+              # Cualquier rama de trabajo puede integrarse en dev.
+              echo "Integracion hacia dev permitida."
+              ;;
+            test)
+              if [ "$HEAD" != "dev" ]; then
+                echo "::error::Solo 'dev' puede promoverse a 'test' (recibido: '${HEAD}')."
+                exit 1
+              fi
+              echo "Promocion dev -> test permitida."
+              ;;
+            main)
+              if [ "$HEAD" != "test" ] && [[ ! "$HEAD" =~ ^hotfix/ ]]; then
+                echo "::error::Solo 'test' o 'hotfix/*' pueden promoverse a 'main' (recibido: '${HEAD}')."
+                exit 1
+              fi
+              echo "Promocion ${HEAD} -> main permitida."
+              ;;
+            *)
+              echo "::error::Rama base no permitida: '${BASE}'. Usa dev, test o main."
+              exit 1
+              ;;
+          esac
+
+  # ---------------------------------------------------------------------------
+  # Backend: pruebas y humo del pipeline/API.
+  # ---------------------------------------------------------------------------
+  backend:
+    name: Backend (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: branch-policy
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libsndfile1 libgl1 libglib2.0-0
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Verify environment
+        env:
+          PYTHONPATH: backend
+        run: python -m app.cli doctor
+
+      - name: Run backend tests
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest backend/tests -q -p no:cacheprovider
+
+      - name: Smoke test analysis (generated video)
+        env:
+          PYTHONPATH: backend
+          DATA_DIR: /tmp/data
+          CACHE_DIR: /tmp/data/cache
+          OUTPUT_DIR: /tmp/data/outputs
+          UPLOADS_DIR: /tmp/data/uploads
+        run: |
+          mkdir -p "$DATA_DIR/samples"
+          # Sin pista de audio: el agente de texto se omite y el humo no
+          # depende de descargar Whisper ni pesos forenses.
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i testsrc=duration=2:size=320x240:rate=10 \
+            -c:v mpeg4 -pix_fmt yuv420p \
+            "$DATA_DIR/samples/synthetic_deepfake.mp4"
+          python -m app.cli analyze "$DATA_DIR/samples/synthetic_deepfake.mp4" \
+            --mode both --no-export
+
+  # ---------------------------------------------------------------------------
+  # Frontend: instalacion reproducible con pnpm, tipos y build de produccion.
+  # ---------------------------------------------------------------------------
+  frontend:
+    name: Frontend (pnpm build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: branch-policy
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        working-directory: frontend
+        run: pnpm typecheck
+
+      - name: Build
+        working-directory: frontend
+        run: pnpm build

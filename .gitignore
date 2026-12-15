@@ -20,15 +20,10 @@ dist/
 coverage.xml
 htmlcov/
 
-# Datos generados y pesos
-data/cache/*
-!data/cache/.gitkeep
-data/outputs/*
-!data/outputs/.gitkeep
-data/uploads/*
-!data/uploads/.gitkeep
-data/samples/*
-!data/samples/.gitkeep
+# Datos locales (videos, muestras, cache y expedientes).
+# Pueden contener informacion sensible: nunca se versionan.
+docs/
+data/
 models/
 *.pt
 *.pth
@@ -41,4 +36,5 @@ models/
 Thumbs.db
 .idea/
 .vscode/
+.opencode/
 *.log
