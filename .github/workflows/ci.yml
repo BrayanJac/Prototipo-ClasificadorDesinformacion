@@ -67,7 +67,7 @@ jobs:
           esac
 
   # ---------------------------------------------------------------------------
-  # Backend: pruebas y humo del pipeline/API (sin Docker para acelerar CI).
+  # Backend: pruebas y humo del pipeline/API.
   # ---------------------------------------------------------------------------
   backend:
     name: Backend (pytest)

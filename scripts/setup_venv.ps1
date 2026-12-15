@@ -8,8 +8,8 @@
 # Si no tienes GPU NVIDIA:
 #   powershell -ExecutionPolicy Bypass -File scripts/setup_venv.ps1 -Torch cpu
 #
-# No requiere Docker: las dependencias quedan en .venv y los cambios de codigo
-# se aplican al reiniciar uvicorn (con --reload, ni siquiera eso).
+# Las dependencias quedan en .venv y los cambios de codigo se aplican al
+# reiniciar uvicorn (con --reload, ni siquiera eso).
 # =============================================================================
 param(
     [ValidateSet("cu126", "cpu")]

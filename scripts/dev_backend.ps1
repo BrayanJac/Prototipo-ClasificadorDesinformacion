@@ -1,5 +1,5 @@
 # =============================================================================
-# Levanta la API en el host usando .venv (sin Docker, sin reconstruir imagenes).
+# Levanta la API en el host usando .venv (sin reconstruir imagenes).
 #
 # Uso:
 #   powershell -ExecutionPolicy Bypass -File scripts/dev_backend.ps1

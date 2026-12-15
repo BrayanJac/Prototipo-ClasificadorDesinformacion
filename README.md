@@ -40,7 +40,6 @@ prototipo/
 ├── docs/                   # documentación de tesis/decisiones
 ├── scripts/
 ├── .env.example
-├── docker-compose.yml
 └── README.md
 ```
 
@@ -104,19 +103,6 @@ Verificación externa (local, sin clave): habilitada por defecto (`ENABLE_EXTERN
 $env:PYTHONPATH = "backend"
 .\.venv\Scripts\python.exe -m app.cli doctor
 .\.venv\Scripts\python.exe -m app.cli analyze data/samples/video1.mp4 --mode both
-```
-
-## Docker
-
-```powershell
-copy .env.example .env
-docker compose up --build
-```
-
-Con GPU:
-
-```powershell
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 ```
 
 ## Pruebas

@@ -19,6 +19,11 @@ def _fmt(value: float | None, digits: int = 3) -> str:
     return f"{value:.{digits}f}"
 
 
+def _used_model(dossier: Dossier, evidence_model: str | None, config_key: str) -> str | None:
+    """Modelo realmente usado (evidencia), con fallback a la configuración."""
+    return evidence_model or dossier.config.models.get(config_key)
+
+
 def _pct(value: float | None) -> str:
     if value is None:
         return "n/d"
@@ -323,9 +328,9 @@ def dossier_to_markdown(dossier: Dossier) -> str:
                 ["Dispositivo resuelto", dossier.config.resolved_device],
                 ["Fingerprint", dossier.config.fingerprint],
                 ["Whisper", dossier.config.models.get("whisper")],
-                ["Modelo S_man", dossier.config.models.get("vision_manip")],
-                ["Modelo S_gen", dossier.config.models.get("vision_gen")],
-                ["Modelo S_aud", dossier.config.models.get("audio_synth")],
+                ["Modelo S_man", _used_model(dossier, dossier.evidence.vision.model_manip, "vision_manip")],
+                ["Modelo S_gen", _used_model(dossier, dossier.evidence.vision.model_gen, "vision_gen")],
+                ["Modelo S_aud", _used_model(dossier, dossier.evidence.audio.model_synth, "audio_synth")],
                 *[[f"Umbral {key}", value] for key, value in dossier.config.thresholds.items()],
             ],
         )
@@ -611,9 +616,9 @@ def dossier_to_html(dossier: Dossier) -> str:
         ["Dispositivo resuelto", dossier.config.resolved_device],
         ["Fingerprint", dossier.config.fingerprint],
         ["Whisper", dossier.config.models.get("whisper")],
-        ["Modelo S_man", dossier.config.models.get("vision_manip")],
-        ["Modelo S_gen", dossier.config.models.get("vision_gen")],
-        ["Modelo S_aud", dossier.config.models.get("audio_synth")],
+        ["Modelo S_man", _used_model(dossier, dossier.evidence.vision.model_manip, "vision_manip")],
+        ["Modelo S_gen", _used_model(dossier, dossier.evidence.vision.model_gen, "vision_gen")],
+        ["Modelo S_aud", _used_model(dossier, dossier.evidence.audio.model_synth, "audio_synth")],
     ]
     config_rows.extend(
         [f"Umbral {key}", value] for key, value in dossier.config.thresholds.items()
