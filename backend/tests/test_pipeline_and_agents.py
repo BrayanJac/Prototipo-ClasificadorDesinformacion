@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import hashlib
 
-from agents.audio_av_agent import AudioAVAgent
+from agents.audio.audio_av_agent import AudioAVAgent
 from agents.base import AgentContext, BaseAgent
 from agents.orchestrator import Orchestrator
-from agents.text_pln_agent import TextPLNAgent
-from agents.vision_agent import VisionAgent
+from agents.text.text_pln_agent import TextPLNAgent
+from agents.vision.vision_agent import VisionAgent
 from core.schemas import (
     AgentStatus,
     AudioArtifact,

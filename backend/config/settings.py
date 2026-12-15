@@ -1,10 +1,10 @@
-"""Configuracion centralizada con pydantic-settings y fallback sin dependencia.
+"""Configuración centralizada con pydantic-settings y fallback sin dependencia.
 
 Precedencia:
 1. Variables de entorno reales.
 2. Archivo ``.env``.
 3. ``config/thresholds.yaml`` para umbrales no definidos por entorno.
-4. Defaults declarados aqui.
+4. Defaults declarados aquí.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 try:  # pragma: no cover - depende del entorno
     from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -103,15 +103,32 @@ class Settings(BaseSettings):
     vision_gen_model: str = ""
     audio_synth_model: str = ""
     audio_rawnet_model: str = ""
+    # Calibraci?n de detectores de audio (ver docs/funcionamiento_sistema.md):
+    # modelos saturados o fuera de dominio se reportan como evidencia, pero no
+    # pueden decidir S_aud. RawNet2 da spoof~1 incluso en videos org?nicos.
+    unreliable_audio_models: str = "rawnet2"
     vision_xception_model: str = ""
     vision_effort_model: str = ""
     vision_lipforensics_model: str = ""
     allow_heuristic_fallback: bool = True
-    max_claims: int = Field(default=2, ge=1, le=10)
+    max_claims: int = Field(default=5, ge=1, le=10)
+
+    # ---- Detector D3 (generación visual, integrado) ------------------------
+    enable_d3: bool = True
+    d3_repo_path: Path = Path("models/external/D3")
+    d3_checkpoint: Path = Path("models/external/D3/ckpt/classifier.pth")
+    d3_arch: str = "CLIP:ViT-L/14"
+    d3_max_frames: int = Field(default=8, ge=1, le=64)
 
     # ---- Umbrales ----------------------------------------------------------
-    tau_medio: float = Field(default=0.45, ge=0, le=1)
+    # Umbrales calibrados con la verdad de terreno de las 10 muestras de tesis.
+    # tau_medio aplica a S_gen (y a la decision de "real_scene"); tau_alto sigue
+    # siendo el umbral alto de S_aud. Los ejes visuales tienen umbrales propios.
+    tau_medio: float = Field(default=0.51, ge=0, le=1)
     tau_alto: float = Field(default=0.75, ge=0, le=1)
+    tau_gen_alto: float = Field(default=0.52, ge=0, le=1)
+    tau_man_medio: float = Field(default=0.28, ge=0, le=1)
+    tau_man_alto: float = Field(default=0.68, ge=0, le=1)
     min_face_coverage: float = Field(default=0.25, ge=0, le=1)
     min_audio_quality: float = Field(default=0.30, ge=0, le=1)
     lip_sync_threshold: float = Field(default=0.50, ge=0, le=1)
@@ -126,12 +143,19 @@ class Settings(BaseSettings):
     uploads_dir: Path = Path("./data/uploads")
     models_dir: Path = Path("./models")
 
-    # ---- Verificacion externa ---------------------------------------------
-    enable_external_factcheck: bool = False
-    google_factcheck_api_key: SecretStr = SecretStr("")
+    # ---- Verificacion externa (local, sin API key) ----------------------
+    enable_external_factcheck: bool = True
     external_timeout_seconds: float = Field(default=10, gt=0)
     external_cache_ttl_hours: float = Field(default=168, ge=0)
-    external_max_claims: int = Field(default=2, ge=1, le=10)
+    external_max_claims: int = Field(default=5, ge=1, le=10)
+    # Verificacion local sin API key (Wikipedia + NLI)
+    fact_retrieval_lang: str = "es,en"
+    fact_retrieval_max_results: int = Field(default=8, ge=1, le=15)
+    fact_nli_model: str = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+    fact_rerank_model: str = "BAAI/bge-m3"
+    fact_use_reranker: bool = False
+    fact_min_support_score: float = Field(default=0.55, ge=0, le=1)
+    fact_min_refute_score: float = Field(default=0.55, ge=0, le=1)
 
     # ---- Operacion ---------------------------------------------------------
     agent_timeout_seconds: float = Field(default=600, gt=0)
@@ -169,6 +193,15 @@ class Settings(BaseSettings):
     def _validate_ranges(self) -> "Settings":
         if self.tau_medio >= self.tau_alto:
             raise ValueError("TAU_MEDIO debe ser menor que TAU_ALTO")
+        # Si TAU_MEDIO se sube por env/yaml, mantener coherencia del eje visual.
+        if self.tau_gen_alto <= self.tau_medio:
+            object.__setattr__(
+                self,
+                "tau_gen_alto",
+                min(1.0, round(self.tau_medio + 0.01, 4)),
+            )
+        if self.tau_man_medio >= self.tau_man_alto:
+            raise ValueError("TAU_MAN_MEDIO debe ser menor que TAU_MAN_ALTO")
         if self.confidence_low_threshold > self.confidence_high_threshold:
             raise ValueError(
                 "CONFIDENCE_LOW_THRESHOLD no puede superar a CONFIDENCE_HIGH_THRESHOLD"
@@ -180,7 +213,16 @@ class Settings(BaseSettings):
 
         root = Path(self.project_root).expanduser().resolve()
         object.__setattr__(self, "project_root", root)
-        for field_name in ("data_dir", "cache_dir", "output_dir", "uploads_dir", "thresholds_file", "models_dir"):
+        for field_name in (
+            "data_dir",
+            "cache_dir",
+            "output_dir",
+            "uploads_dir",
+            "thresholds_file",
+            "models_dir",
+            "d3_repo_path",
+            "d3_checkpoint",
+        ):
             value = Path(getattr(self, field_name)).expanduser()
             if not value.is_absolute():
                 value = (root / value).resolve()
@@ -197,6 +239,14 @@ class Settings(BaseSettings):
 
         if self.tau_medio >= self.tau_alto:
             raise ValueError("TAU_MEDIO debe ser menor que TAU_ALTO (revisa thresholds.yaml)")
+        if self.tau_gen_alto <= self.tau_medio:
+            object.__setattr__(
+                self,
+                "tau_gen_alto",
+                min(1.0, round(self.tau_medio + 0.01, 4)),
+            )
+        if self.tau_man_medio >= self.tau_man_alto:
+            raise ValueError("TAU_MAN_MEDIO debe ser menor que TAU_MAN_ALTO (revisa thresholds.yaml)")
         if self.confidence_low_threshold > self.confidence_high_threshold:
             raise ValueError("Umbrales de confianza inconsistentes en thresholds.yaml")
 
@@ -214,6 +264,9 @@ class Settings(BaseSettings):
         mapping: dict[tuple[str, str], str] = {
             ("fusion", "tau_medio"): "tau_medio",
             ("fusion", "tau_alto"): "tau_alto",
+            ("calibration", "tau_gen_alto"): "tau_gen_alto",
+            ("calibration", "tau_man_medio"): "tau_man_medio",
+            ("calibration", "tau_man_alto"): "tau_man_alto",
             ("coverage", "min_face_coverage"): "min_face_coverage",
             ("coverage", "min_audio_quality"): "min_audio_quality",
             ("coverage", "lip_sync_threshold"): "lip_sync_threshold",
@@ -236,10 +289,6 @@ class Settings(BaseSettings):
             object.__setattr__(self, field_name, raw)
 
     # ---- Propiedades -------------------------------------------------------
-    @property
-    def google_api_key(self) -> str | None:
-        value = self.google_factcheck_api_key.get_secret_value().strip()
-        return value or None
 
     @cached_property
     def resolved_device(self) -> str:
@@ -257,6 +306,9 @@ class Settings(BaseSettings):
         return {
             "tau_medio": self.tau_medio,
             "tau_alto": self.tau_alto,
+            "tau_gen_alto": self.tau_gen_alto,
+            "tau_man_medio": self.tau_man_medio,
+            "tau_man_alto": self.tau_man_alto,
             "min_face_coverage": self.min_face_coverage,
             "min_audio_quality": self.min_audio_quality,
             "lip_sync_threshold": self.lip_sync_threshold,
@@ -271,9 +323,13 @@ class Settings(BaseSettings):
             "vision_gen": self.vision_gen_model or None,
             "audio_synth": self.audio_synth_model or None,
             "audio_rawnet": self.audio_rawnet_model or None,
+            "audio_unreliable": self.unreliable_audio_models or None,
             "vision_xception": self.vision_xception_model or None,
             "vision_effort": self.vision_effort_model or None,
             "vision_lipforensics": self.vision_lipforensics_model or None,
+            "fact_nli": self.fact_nli_model or None,
+            "fact_rerank": self.fact_rerank_model or None,
+            "d3": str(self.d3_checkpoint) if self.enable_d3 else None,
         }
 
     def config_fingerprint(self) -> str:
@@ -282,14 +338,15 @@ class Settings(BaseSettings):
             "device": self.device,
             "resolved_device": self.resolved_device,
             "models": self.models(),
+            "audio_unreliable": self.unreliable_audio_models,
             "sample_fps": self.sample_fps,
             "max_frames": self.max_frames,
             "audio_sample_rate": self.audio_sample_rate,
+            "d3_enabled": self.enable_d3,
         }
         return stable_hash(payload)[:16]
 
     def masked_dict(self) -> dict[str, Any]:
-        api_key = self.google_api_key
         return {
             "environment": self.environment,
             "default_mode": self.default_mode.value,
@@ -311,9 +368,23 @@ class Settings(BaseSettings):
                 "max_frames": self.max_frames,
                 "audio_sample_rate": self.audio_sample_rate,
             },
+            "audio_calibration": {
+                "excluded_from_s_aud": [
+                    name.strip().lower()
+                    for name in self.unreliable_audio_models.split(",")
+                    if name.strip()
+                ]
+            },
             "external": {
                 "enabled": self.enable_external_factcheck,
-                "google_api_key": "***" if api_key else None,
+                "mode": "local_wikipedia_nli",
+            },
+            "d3": {
+                "enabled": self.enable_d3,
+                "repo": str(self.d3_repo_path),
+                "checkpoint": str(self.d3_checkpoint),
+                "arch": self.d3_arch,
+                "max_frames": self.d3_max_frames,
             },
             "config_fingerprint": self.config_fingerprint(),
         }

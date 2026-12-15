@@ -154,7 +154,7 @@ def _extract_audio(
     if not ffmpeg:
         warnings.append(
             "ffmpeg no esta disponible: no se pudo extraer audio. "
-            "Instalalo en el host o usa la imagen Docker."
+            "Instalalo en el host."
         )
         return None, None
 

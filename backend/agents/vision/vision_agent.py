@@ -257,6 +257,13 @@ class VisionAgent(BaseAgent):
                 "Resultado visual degradado: la heurística no sustituye a un modelo "
                 "forense entrenado."
             )
+        manip_model_name = manip_model or None
+        if manip_scores:
+            manip_model_name = ", ".join(name for name, _ in manip_scores)
+        gen_model_name = gen_model or None
+        if gen_scores:
+            gen_model_name = ", ".join(name for name, _ in gen_scores)
+
         return (
             VisionEvidence(
                 s_man=round(clamp(s_man), 4) if s_man is not None else None,
@@ -266,8 +273,8 @@ class VisionAgent(BaseAgent):
                 scene_is_static_generated=scene_is_static_generated,
                 alert_regions=regions,
                 backend=backend,
-                model_manip=manip_model or None,
-                model_gen=gen_model or None,
+                model_manip=manip_model_name,
+                model_gen=gen_model_name,
                 frames_analyzed=len(loaded),
                 notes=notes,
             ),
@@ -490,7 +497,7 @@ def _classify_images(paths: list[str], model_id: str, context: AgentContext) -> 
 def _score_xception_frames(loaded: list[tuple[Any, np.ndarray]], checkpoint: Path, device: str) -> float:
     import torch
     import cv2
-    from agents.xception_net import Xception
+    from agents.vision.xception_net import Xception
     from core.gpu import GPU_LOCK
 
     mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
@@ -520,7 +527,7 @@ def _score_xception_frames(loaded: list[tuple[Any, np.ndarray]], checkpoint: Pat
 def _score_effort_frames(loaded: list[tuple[Any, np.ndarray]], checkpoint: Path, device: str) -> float:
     import torch
     import cv2
-    from agents.effort_net import EffortModel
+    from agents.vision.effort_net import EffortModel
     from core.gpu import GPU_LOCK
 
     mean = np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32)
@@ -551,7 +558,7 @@ def _score_lipforensics(context: AgentContext, loaded: list[tuple[Any, np.ndarra
     """Score LipForensics; devuelve None si no hay caras/boca suficientes."""
     import torch
     import cv2
-    from agents.lipforensics_net import Lipreading
+    from agents.vision.lipforensics_net import Lipreading
     from core.gpu import GPU_LOCK
 
     # extraer recortes de boca (aprox. tercio inferior del rostro detectado)

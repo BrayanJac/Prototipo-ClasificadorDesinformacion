@@ -15,18 +15,36 @@ import numpy as np
 import pytest
 import torch
 
-from agents.aasist_net import DEFAULT_D_ARGS, NUM_SAMPLES
-from agents.audio_av_agent import _is_aasist_checkpoint, _prepare_aasist_input
-from agents.vision_agent import _is_videomae_model
+from agents.audio.aasist_net import DEFAULT_D_ARGS, NUM_SAMPLES
+from agents.audio.audio_av_agent import _is_aasist_checkpoint, _prepare_aasist_input
+from agents.vision.vision_agent import _is_videomae_model
+
+
+def test_default_audio_calibration_excludes_saturated_rawnet2():
+    # RawNet2 da spoof≈1 tanto en videos sintéticos como orgánicos de la tesis;
+    # por defecto se reporta como evidencia pero no decide S_aud.
+    from config.settings import Settings
+
+    excluded = {
+        name.strip().lower()
+        for name in Settings().unreliable_audio_models.split(",")
+        if name.strip()
+    }
+    assert "rawnet2" in excluded
 
 
 def test_aasist_default_config_matches_published_checkpoint():
     # Estos parametros no forman parte del state_dict: si no coinciden con el
     # checkpoint, load_state_dict(strict=True) sigue pasando pero el modelo
     # produce puntuaciones degeneradas.
-    assert DEFAULT_D_ARGS["first_conv"] == 128
-    assert DEFAULT_D_ARGS["pool_ratios"] == [0.5, 0.7, 0.5, 0.5]
-    assert DEFAULT_D_ARGS["temperatures"] == [2.0, 2.0, 100.0, 100.0]
+    # Valores del wrapper AASIST.py del proyecto de referencia, que es el que
+    # corresponde al checkpoint AASIST.pth incluido (mismo hash de archivo).
+    assert DEFAULT_D_ARGS["first_conv"] == 1024
+    assert DEFAULT_D_ARGS["filts"] == [
+        70, [1, 32], [32, 32], [32, 64], [64, 64], [64, 64], [64, 64]
+    ]
+    assert DEFAULT_D_ARGS["pool_ratios"] == [0.5, 0.5, 0.5]
+    assert DEFAULT_D_ARGS["temperatures"] == [2.0, 5.0, 10.0]
     assert DEFAULT_D_ARGS["nb_samp"] == NUM_SAMPLES == 64_600
 
 
@@ -59,7 +77,7 @@ def test_aasist_input_rejects_empty_audio():
 
 
 def test_aasist_maps_index_zero_to_spoof(monkeypatch):
-    import agents.aasist_net as aasist_net
+    import agents.audio.aasist_net as aasist_net
 
     class _FakeModel:
         def __call__(self, inputs):  # noqa: ANN001, ANN204
@@ -68,7 +86,7 @@ def test_aasist_maps_index_zero_to_spoof(monkeypatch):
 
     monkeypatch.setattr(aasist_net, "load_aasist", lambda *a, **k: _FakeModel())
 
-    from agents.audio_av_agent import _classify_aasist
+    from agents.audio.audio_av_agent import _classify_aasist
 
     score = _classify_aasist(
         np.zeros(16_000, dtype=np.float32), 16_000, Path("AASIST.pth")

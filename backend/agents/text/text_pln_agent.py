@@ -168,15 +168,11 @@ class TextPLNAgent(BaseAgent):
         framing: str | None = None
         coherence: float | None = None
         entities = _extract_entities(transcript)
-        status = AgentStatus.DEGRADED
-
-        warnings.append("Extracción de afirmaciones heurística.")
 
         if not claims:
             claims = _heuristic_claims(
                 transcript, segments, context.settings.max_claims, entities
             )
-            status = AgentStatus.DEGRADED
 
         if not entities:
             entities = _extract_entities(transcript)
@@ -184,10 +180,11 @@ class TextPLNAgent(BaseAgent):
             if not claim.search_queries:
                 claim.search_queries = [claim.text[:280]]
 
-        if status == AgentStatus.DEGRADED:
-            warnings.append(
-                "PLN degradado: las afirmaciones/banderas provienen de heuristicas."
-            )
+        notes = [
+            "Afirmaciones extraídas con método heurístico (sin modelo LLM).",
+            "Afirmaciones verificables limitadas a "
+            f"{context.settings.max_claims} por video.",
+        ]
 
         return (
             TextEvidence(
@@ -200,12 +197,9 @@ class TextPLNAgent(BaseAgent):
                 flags=flags,
                 entities=entities[:20],
                 asr_backend=asr_backend,
-                notes=[
-                    "Afirmaciones verificables limitadas a "
-                    f"{context.settings.max_claims} por video."
-                ],
+                notes=notes,
             ),
-            status,
+            AgentStatus.OK,
             warnings,
             None,
         )

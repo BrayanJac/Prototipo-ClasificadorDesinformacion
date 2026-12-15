@@ -398,7 +398,7 @@ def _collect_checks(settings: Settings, *, network: bool) -> list[EnvironmentChe
             name="factcheck",
             status="ok" if settings.enable_external_factcheck else "warning",
             detail=(
-                f"Google key={'configurada' if settings.google_api_key else 'no configurada'}; "
+                f"modo=local (Wikipedia+NLI, sin API key); "
                 f"estado={'habilitado' if settings.enable_external_factcheck else 'deshabilitado'}"
             ),
             required=False,

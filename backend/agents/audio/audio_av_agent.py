@@ -99,7 +99,17 @@ class AudioAVAgent(BaseAgent):
         # Si el usuario configuro un checkpoint explicito, priorizarlo pero
         # mantener RawNet2 como segundo detector si esta disponible.
         model_scores: list[tuple[str, float, str]] = []  # (name, score, path)
+        excluded_scores: list[tuple[str, float, str]] = []
         model_errors: list[str] = []
+        # Calibración: un detector saturado (spoof≈1 para todas las clases)
+        # no aporta discriminación y no debe dominar la fusión por máximo.
+        excluded_audio = {
+            name.strip().lower()
+            for name in str(
+                getattr(context.settings, "unreliable_audio_models", "") or ""
+            ).split(",")
+            if name.strip()
+        }
         if not speech:
             s_aud = None
             notes.append("No se detecto habla util; S_aud no se estima.")
@@ -130,8 +140,19 @@ class AudioAVAgent(BaseAgent):
                             else _classify_aasist(samples, sample_rate, checkpoint)
                         )
                         label = "RawNet2" if is_rawnet else "AASIST"
+                        note = f"Modelo de audio ({label}): {checkpoint}. score={score:.4f}"
+                        if label.lower() in excluded_audio:
+                            note += (
+                                " | Excluido de S_aud por calibración: detector "
+                                "saturado/fuera de dominio en las muestras de tesis "
+                                "(spoof≈1 también en videos orgánicos). Se conserva "
+                                "como evidencia, no como señal decisoria."
+                            )
+                            notes.append(note)
+                            excluded_scores.append((label, float(score), str(checkpoint)))
+                            continue
+                        notes.append(note)
                         model_scores.append((label, float(score), str(checkpoint)))
-                        notes.append(f"Modelo de audio ({label}): {checkpoint}. score={score:.4f}")
                     else:
                         from transformers import pipeline
 
@@ -148,8 +169,9 @@ class AudioAVAgent(BaseAgent):
                     model_errors.append(f"{name} ({type(exc).__name__}: {exc})")
 
             if model_scores:
-                # Fusion conservadora para deteccion: el maximo captura la senal
-                # mas fuerte entre detectores complementarios (AASIST/RawNet2).
+                # Fusion por maximo: el detector mas alto manda, como en el
+                # proyecto de referencia. El promedio aqui dejaba todas las
+                # muestras en zona gris (~0.5) y no producia reglas concluyentes.
                 s_aud = max(score for _, score, _ in model_scores)
                 backend = ModelBackend.PYTORCH
                 if len(model_scores) > 1:
@@ -158,6 +180,15 @@ class AudioAVAgent(BaseAgent):
                         + ", ".join(f"{n}={s:.4f}" for n, s, _ in model_scores)
                         + f" -> {s_aud:.4f}."
                     )
+            elif excluded_scores:
+                # Todos los detectores disponibles quedaron fuera por calibración.
+                # No inventar una señal heurística: S_aud queda como no disponible.
+                s_aud = None
+                notes.append(
+                    "S_aud no estimado: los detectores disponibles fueron excluidos "
+                    "por calibración; se conservan sus puntuaciones como evidencia."
+                )
+                warnings.append("Detectores de audio excluidos por calibración.")
             elif model_errors:
                 message = "Fallo de modelos de audio: " + "; ".join(model_errors)
                 if not context.settings.allow_heuristic_fallback:
@@ -197,8 +228,12 @@ class AudioAVAgent(BaseAgent):
             )
 
         model_synth = model_id or None
-        if model_scores:
-            model_synth = ", ".join(path for _, _, path in model_scores)
+        evaluated = [(label, path) for label, _, path in model_scores] + [
+            (f"{label} (excluido por calibración)", path)
+            for label, _, path in excluded_scores
+        ]
+        if evaluated:
+            model_synth = ", ".join(f"{label}: {path}" for label, path in evaluated)
 
         return (
             AudioEvidence(
@@ -536,7 +571,7 @@ def _classify_aasist(
 ) -> float:
     import torch
 
-    from agents.aasist_net import load_aasist
+    from agents.audio.aasist_net import load_aasist
 
     model = load_aasist(str(checkpoint), device="cpu")
     inputs = _prepare_aasist_input(samples, sample_rate)
@@ -571,7 +606,7 @@ def _prepare_rawnet2_input(samples: np.ndarray, sample_rate: int) -> "Any":
 def _classify_rawnet2(samples: np.ndarray, sample_rate: int, checkpoint: Path) -> float:
     import torch
 
-    from agents.rawnet2_net import load_rawnet2
+    from agents.audio.rawnet2_net import load_rawnet2
 
     model = load_rawnet2(str(checkpoint), device="cpu")
     inputs = _prepare_rawnet2_input(samples, sample_rate)
