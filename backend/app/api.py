@@ -8,7 +8,9 @@ Expone el pipeline multimodal a un frontend React:
 - ``POST /api/analyze/path``           analiza un video existente en ``DATA_DIR``.
 - ``GET  /api/dossiers``               lista expedientes JSON persistidos.
 - ``GET  /api/dossiers/{id}``          devuelve un expediente JSON.
+- ``DELETE /api/dossiers/{id}``        elimina un expediente JSON persistido.
 - ``GET  /api/dossiers/{id}/download`` descarga el expediente JSON.
+- ``GET  /api/dossiers/{id}/video``    reproduce el video analizado.
 
 Toda la persistencia es JSON: no se guardan bases de datos ni estado en memoria.
 """
@@ -21,6 +23,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
+from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,7 +34,7 @@ from starlette.concurrency import run_in_threadpool
 from agents.orchestrator import Orchestrator
 from config.settings import Settings, get_settings
 from core.schemas import Dossier, Mode
-from core.utils import atomic_write_text, safe_slug, utc_now
+from core.utils import atomic_write_text, safe_slug
 from core.version import __version__
 from dossier.builder import build_dossier
 from dossier.exporters import dossier_to_json
@@ -170,6 +173,7 @@ def _run_analysis(
     mode_value: str,
     settings: Settings,
     factory: OrchestratorFactory,
+    run_id: str | None = None,
 ) -> AnalyzeResponse:
     modes = _parse_modes(mode_value)
     orchestrator = factory(settings)
@@ -178,6 +182,8 @@ def _run_analysis(
     saved: list[str] = []
     payloads: list[dict[str, Any]] = []
     for dossier in dossiers:
+        if run_id:
+            dossier.id = f"{dossier.id}-{run_id}"
         _persist(dossier, settings)
         saved.append(str(_dossiers_dir(settings) / f"{dossier.id}.json"))
         payloads.append(json.loads(dossier_to_json(dossier)))
@@ -240,6 +246,26 @@ def _resolve_video(settings: Settings, requested: str) -> Path:
     if candidate.suffix.lower() not in VIDEO_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Extension de video no soportada.")
     return candidate
+
+
+def _dossier_video_path(settings: Settings, payload: dict[str, Any]) -> Path | None:
+    """Resuelve el video de un expediente sin confiar en una ruta arbitraria."""
+
+    media = payload.get("video", {})
+    filename = str(media.get("filename", ""))
+    if not filename or Path(filename).name != filename:
+        return None
+    roots = (Path(settings.data_dir).resolve(), Path(settings.uploads_dir).resolve())
+    candidates = [root / filename for root in roots]
+    stored_path = media.get("path")
+    if isinstance(stored_path, str) and stored_path:
+        candidate = Path(stored_path).expanduser().resolve()
+        if any(candidate.is_relative_to(root) for root in roots):
+            candidates.insert(0, candidate)
+    for candidate in candidates:
+        if candidate.is_file() and candidate.suffix.lower() in VIDEO_EXTENSIONS:
+            return candidate
+    return None
 
 
 def _count_dossiers(settings: Settings) -> int:
@@ -359,16 +385,22 @@ def create_app(
             )
         current.uploads_dir.mkdir(parents=True, exist_ok=True)
         safe_name = safe_slug(original, 120)
-        target = current.uploads_dir / safe_name
-        if target.exists():
-            stem = Path(safe_name).stem
-            suffix = Path(safe_name).suffix
-            stamp = utc_now().strftime("%Y%m%dT%H%M%S")
-            target = current.uploads_dir / f"{stem}_{stamp}{suffix}"
+        stem = Path(safe_name).stem
+        suffix = Path(safe_name).suffix
+        index = 0
         try:
-            with target.open("wb") as handle:
-                while chunk := await file.read(1024 * 1024):
-                    handle.write(chunk)
+            while True:
+                filename = safe_name if index == 0 else f"{stem}_{index:02d}{suffix}"
+                target = current.uploads_dir / filename
+                try:
+                    handle = target.open("xb")
+                except FileExistsError:
+                    index += 1
+                    continue
+                with handle:
+                    while chunk := await file.read(1024 * 1024):
+                        handle.write(chunk)
+                break
         finally:
             await file.close()
         response = await run_in_threadpool(
@@ -377,6 +409,7 @@ def create_app(
             mode,
             current,
             request.app.state.orchestrator_factory,
+            uuid4().hex,
         )
         return response
 
@@ -418,6 +451,10 @@ def create_app(
     def list_dossiers(
         request: Request,
         limit: int = Query(50, ge=1, le=500, description="Máximo de expedientes a devolver."),
+        offset: int = Query(0, ge=0, description="Cantidad de expedientes que se omiten."),
+        sha256: str | None = Query(
+            None, description="Filtra los expedientes por hash del video analizado."
+        ),
     ) -> list[DossierSummary]:
         current: Settings = request.app.state.settings
         directory = _dossiers_dir(current)
@@ -430,9 +467,12 @@ def create_app(
             except (OSError, json.JSONDecodeError):
                 continue
             if isinstance(payload, dict):
-                summaries.append(_summary(payload))
+                summary = _summary(payload)
+                if sha256 and summary.sha256 != sha256:
+                    continue
+                summaries.append(summary)
         summaries.sort(key=lambda item: item.generated_at, reverse=True)
-        return summaries[:limit]
+        return summaries[offset : offset + limit]
 
     @app.get(
         "/api/dossiers/{dossier_id}",
@@ -456,6 +496,32 @@ def create_app(
                 status_code=500, detail="El expediente almacenado no es JSON valido."
             ) from exc
 
+    @app.delete(
+        "/api/dossiers/{dossier_id}",
+        tags=["Expedientes"],
+        summary="Eliminar un expediente",
+        description="Elimina el expediente JSON persistido sin borrar el video analizado.",
+        responses={
+            400: {"description": "Identificador inválido."},
+            404: {"description": "Expediente no encontrado."},
+            500: {"description": "No se pudo eliminar el expediente."},
+        },
+    )
+    def delete_dossier(request: Request, dossier_id: str) -> dict[str, str]:
+        current: Settings = request.app.state.settings
+        path = _dossier_path(current, dossier_id)
+        try:
+            path.unlink()
+        except FileNotFoundError as exc:
+            raise HTTPException(
+                status_code=404, detail="Expediente no encontrado."
+            ) from exc
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500, detail="No se pudo eliminar el expediente."
+            ) from exc
+        return {"message": "Expediente eliminado."}
+
     @app.get(
         "/api/dossiers/{dossier_id}/download",
         tags=["Expedientes"],
@@ -476,6 +542,35 @@ def create_app(
             media_type="application/json",
             filename=f"{dossier_id}.json",
         )
+
+    @app.get(
+        "/api/dossiers/{dossier_id}/video",
+        tags=["Expedientes"],
+        summary="Reproducir el video analizado",
+        description=(
+            "Devuelve el archivo de video asociado al expediente. Solo se sirven "
+            "archivos dentro de DATA_DIR o UPLOADS_DIR."
+        ),
+        responses={
+            400: {"description": "Identificador inválido."},
+            404: {"description": "Expediente o video no encontrado."},
+        },
+    )
+    def dossier_video(request: Request, dossier_id: str) -> FileResponse:
+        current: Settings = request.app.state.settings
+        dossier_path = _dossier_path(current, dossier_id)
+        if not dossier_path.is_file():
+            raise HTTPException(status_code=404, detail="Expediente no encontrado.")
+        try:
+            payload = json.loads(dossier_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status_code=500, detail="El expediente almacenado no es JSON valido."
+            ) from exc
+        video_path = _dossier_video_path(current, payload)
+        if video_path is None:
+            raise HTTPException(status_code=404, detail="Video no disponible.")
+        return FileResponse(video_path, media_type="video/mp4")
 
     return app
 

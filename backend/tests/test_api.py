@@ -61,6 +61,12 @@ def test_upload_analyze_list_get_and_download(
     assert len(summaries) == 2
     assert all(item["sha256"] for item in summaries)
 
+    first_page = client.get("/api/dossiers?limit=1&offset=0").json()
+    second_page = client.get("/api/dossiers?limit=1&offset=1").json()
+    assert len(first_page) == len(second_page) == 1
+    assert first_page[0]["id"] != second_page[0]["id"]
+    assert client.get("/api/dossiers?limit=1&offset=2").json() == []
+
     dossier_id = to_be["id"]
     detail = client.get(f"/api/dossiers/{dossier_id}")
     assert detail.status_code == 200
@@ -73,6 +79,54 @@ def test_upload_analyze_list_get_and_download(
 
     health = client.get("/api/health").json()
     assert health["dossier_count"] == 2
+
+    filtered = client.get(f"/api/dossiers?sha256={to_be['sha256']}")
+    assert filtered.status_code == 200
+    assert {item["id"] for item in filtered.json()} == {
+        item["id"] for item in payload["dossiers"]
+    }
+    assert client.get("/api/dossiers?sha256=otro").json() == []
+
+    video = client.get(f"/api/dossiers/{dossier_id}/video")
+    assert video.status_code == 200
+    assert video.headers["content-type"].startswith("video/mp4")
+    assert video.content == b"api-demo"
+
+
+def test_reuploading_same_video_creates_a_separate_history_entry(
+    isolated_settings, static_orchestrator
+):
+    client = _client(isolated_settings, static_orchestrator)
+    upload = {
+        "files": {"file": ("repeat.mp4", b"same-video", "video/mp4")},
+        "data": {"mode": "both"},
+    }
+
+    first = client.post("/api/analyze", **upload)
+    second = client.post("/api/analyze", **upload)
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    first_dossiers = first.json()["dossiers"]
+    second_dossiers = second.json()["dossiers"]
+    assert {item["id"] for item in first_dossiers}.isdisjoint(
+        item["id"] for item in second_dossiers
+    )
+    assert {item["video"]["filename"] for item in first_dossiers} == {"repeat.mp4"}
+    assert {item["video"]["filename"] for item in second_dossiers} == {
+        "repeat_01.mp4"
+    }
+
+    history = client.get("/api/dossiers").json()
+    assert len(history) == 4
+    assert {item["filename"] for item in history} == {"repeat.mp4", "repeat_01.mp4"}
+    assert len({item["id"] for item in history}) == 4
+    assert all(item["sha256"] == first_dossiers[0]["sha256"] for item in history)
+
+    for item in history:
+        video = client.get(f"/api/dossiers/{item['id']}/video")
+        assert video.status_code == 200
+        assert video.content == b"same-video"
 
 
 def test_analyze_existing_path(
@@ -127,4 +181,32 @@ def test_rejects_non_video_extension(isolated_settings, static_orchestrator):
 def test_missing_dossier_returns_404(isolated_settings, static_orchestrator):
     client = _client(isolated_settings, static_orchestrator)
     response = client.get("/api/dossiers/FD-inexistente")
+    assert response.status_code == 404
+
+
+def test_delete_dossier_removes_persisted_file_and_updates_history(
+    isolated_settings, static_orchestrator
+):
+    client = _client(isolated_settings, static_orchestrator)
+    analysis = client.post(
+        "/api/analyze",
+        files={"file": ("delete-me.mp4", b"delete-demo", "video/mp4")},
+        data={"mode": "both"},
+    )
+    assert analysis.status_code == 200, analysis.text
+    dossier_id = analysis.json()["dossiers"][0]["id"]
+
+    deleted = client.delete(f"/api/dossiers/{dossier_id}")
+
+    assert deleted.status_code == 200
+    assert client.get(f"/api/dossiers/{dossier_id}").status_code == 404
+    assert all(
+        item["id"] != dossier_id for item in client.get("/api/dossiers").json()
+    )
+    assert client.get("/api/health").json()["dossier_count"] == 1
+
+
+def test_delete_missing_dossier_returns_404(isolated_settings, static_orchestrator):
+    client = _client(isolated_settings, static_orchestrator)
+    response = client.delete("/api/dossiers/FD-inexistente")
     assert response.status_code == 404
