@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     sample_fps: float = Field(default=1.5, gt=0)
     max_frames: int = Field(default=120, gt=0)
     audio_sample_rate: int = Field(default=16000, gt=0)
-    vision_max_frames: int = Field(default=8, gt=0)
+    vision_max_frames: int = Field(default=16, gt=0)
     xai_grid: int = Field(default=4, ge=2, le=8)
     vision_manip_model: str = ""
     vision_gen_model: str = ""
@@ -118,13 +118,13 @@ class Settings(BaseSettings):
     d3_repo_path: Path = Path("models/external/D3")
     d3_checkpoint: Path = Path("models/external/D3/ckpt/classifier.pth")
     d3_arch: str = "CLIP:ViT-L/14"
-    d3_max_frames: int = Field(default=8, ge=1, le=64)
+    d3_max_frames: int = Field(default=16, ge=1, le=64)
 
     # ---- Umbrales ----------------------------------------------------------
     # Umbrales calibrados con la verdad de terreno de las 10 muestras de tesis.
     # tau_medio aplica a S_gen (y a la decision de "real_scene"); tau_alto sigue
     # siendo el umbral alto de S_aud. Los ejes visuales tienen umbrales propios.
-    tau_medio: float = Field(default=0.51, ge=0, le=1)
+    tau_medio: float = Field(default=0.50, ge=0, le=1)
     tau_alto: float = Field(default=0.75, ge=0, le=1)
     tau_gen_alto: float = Field(default=0.52, ge=0, le=1)
     tau_man_medio: float = Field(default=0.28, ge=0, le=1)
@@ -342,6 +342,9 @@ class Settings(BaseSettings):
             "sample_fps": self.sample_fps,
             "max_frames": self.max_frames,
             "audio_sample_rate": self.audio_sample_rate,
+            "vision_max_frames": self.vision_max_frames,
+            "d3_max_frames": self.d3_max_frames,
+            "whisper_compute_type": self.whisper_compute_type,
             "d3_enabled": self.enable_d3,
         }
         return stable_hash(payload)[:16]

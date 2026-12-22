@@ -181,6 +181,7 @@ class VisionEvidence(BaseSchema):
     model_gen: str | None = None
     model_gen_d3: str | None = None
     frames_analyzed: int = Field(default=0, ge=0)
+    frame_timestamps: list[float] = Field(default_factory=list)  # Timestamps reales de fotogramas procesados
     notes: list[str] = Field(default_factory=list)
 
 

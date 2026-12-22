@@ -3,37 +3,52 @@
 # -----------------------------------------------------------------------------
 # Precedencia: .env / variables de entorno > este YAML > defaults del código.
 # La CLI y los agentes leen los valores efectivos desde Settings.
+#
+# IMPORTANTE: Este archivo está DEPRECADO como fuente de configuración.
+# La fuente única de verdad es .env (y .env.example para nuevas instalaciones).
+# Los valores numéricos a continuación se conservan solo como referencia
+# documental y no se leen en ejecución.
 # =============================================================================
 version: 1
 
+# -----------------------------------------------------------------------------
+# Valores de referencia (no leídos en ejecución)
+# -----------------------------------------------------------------------------
+# NOTA: Estos valores deben existir en .env como:
+#   TAU_MEDIO, TAU_ALTO, TAU_GEN_ALTO, TAU_MAN_MEDIO, TAU_MAN_ALTO
+#   MIN_FACE_COVERAGE, MIN_AUDIO_QUALITY, LIP_SYNC_THRESHOLD
+#   CONFIDENCE_LOW_THRESHOLD, CONFIDENCE_HIGH_THRESHOLD
+# -----------------------------------------------------------------------------
+
 fusion:
   # Zona gris de S_aud: [TAU_MEDIO, TAU_ALTO)
-  tau_medio: 0.51
-  tau_alto: 0.75
+  # tau_medio también delimita la zona baja de S_gen y la decisión de base real.
+  tau_medio: 0.50  # Leer desde .env: TAU_MEDIO
+  tau_alto: 0.75   # Leer desde .env: TAU_ALTO
 
 # Umbrales visuales calibrados con la verdad de terreno (10 muestras).
 # No son validados estadísticamente: deben revisarse al ampliar la muestra.
 calibration:
   # Generación visual: por encima de 0.52 se considera señal alta.
-  tau_gen_alto: 0.52
+  tau_gen_alto: 0.52  # Leer desde .env: TAU_GEN_ALTO
   # Manipulación visual: 0.28 separa orgánicos de sintéticos/aumentados;
   # 0.68 separa aumentados del resto en este conjunto pequeño.
-  tau_man_medio: 0.28
-  tau_man_alto: 0.68
+  tau_man_medio: 0.28  # Leer desde .env: TAU_MAN_MEDIO
+  tau_man_alto: 0.68   # Leer desde .env: TAU_MAN_ALTO
 
 coverage:
   # Cobertura facial mínima para considerar usable la evidencia visual.
-  min_face_coverage: 0.25
+  min_face_coverage: 0.25  # Leer desde .env: MIN_FACE_COVERAGE
   # Calidad mínima de audio (SNR/energía/inteligibilidad aproximada).
-  min_audio_quality: 0.30
+  min_audio_quality: 0.30  # Leer desde .env: MIN_AUDIO_QUALITY
   # Si lip_sync_score < umbral se interpreta como desincronización/edición visual.
-  lip_sync_threshold: 0.50
+  lip_sync_threshold: 0.50  # Leer desde .env: LIP_SYNC_THRESHOLD
 
 confidence:
   # Por debajo de este valor la confianza es baja y exige revisión humana.
-  low_threshold: 0.55
+  low_threshold: 0.55  # Leer desde .env: CONFIDENCE_LOW_THRESHOLD
   # A partir de este valor la confianza es alta (si no hay alertas).
-  high_threshold: 0.75
+  high_threshold: 0.75  # Leer desde .env: CONFIDENCE_HIGH_THRESHOLD
 
 classification:
   # Categorías First Draft que presuponen una base real de cámara.
@@ -65,4 +80,4 @@ d3:
   repo_path: "models/external/D3"
   checkpoint: "models/external/D3/ckpt/classifier.pth"
   arch: "CLIP:ViT-L/14"
-  max_frames: 8
+  max_frames: 16

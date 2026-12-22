@@ -328,6 +328,12 @@ def _contradiction(evidence: EvidenceBundle, settings: Settings) -> bool:
     lip_sync = evidence.audio.lip_sync_score
     if not face_ok or lip_sync is None or lip_sync >= settings.lip_sync_threshold:
         return False
+    # El lip-sync actual es heurístico (correlación movimiento/envolvente).
+    # Una desincronía heurística no debe bloquear R6 por sí sola; se marca
+    # para revisión en la confianza final, pero no como contradicción dura.
+    lip_backend = (evidence.audio.lip_sync_backend or "").lower()
+    if "heuristic" in lip_backend:
+        return False
     values = [evidence.audio.s_aud, evidence.vision.s_gen, evidence.vision.s_man]
     if all(value is not None and value < settings.tau_medio for value in values):
         return True

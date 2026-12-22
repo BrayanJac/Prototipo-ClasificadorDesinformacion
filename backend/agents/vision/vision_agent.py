@@ -72,7 +72,16 @@ class VisionAgent(BaseAgent):
             ) from exc
 
         warnings: list[str] = []
-        artifacts = context.preprocess.frames[: context.settings.vision_max_frames]
+        # Muestreo uniforme sobre toda la secuencia en lugar de tomar solo el prefijo
+        frames = context.preprocess.frames
+        max_frames = context.settings.vision_max_frames
+        if len(frames) <= max_frames:
+            artifacts = frames
+        else:
+            # Muestreo uniforme: espaciar los índices para cubrir toda la duración
+            step = len(frames) / max_frames
+            indices = [int(i * step) for i in range(max_frames)]
+            artifacts = [frames[i] for i in indices]
         loaded: list[tuple[Any, np.ndarray]] = []
         for artifact in artifacts:
             if not Path(artifact.path).exists():
@@ -218,9 +227,12 @@ class VisionAgent(BaseAgent):
         # ``real_scene`` solo se afirma cuando un modelo forense real produjo
         # S_gen. En modo heuristico queda en None: un S_gen bajo no demuestra
         # autenticidad (podria ser un generador fuera de distribucion).
+        # Se usa TAU_GEN_ALTO (no TAU_MEDIO) para no marcar como "no real" la
+        # zona gris de generacion; la organicidad estricta la decide R6 con
+        # S_gen < TAU_MEDIO.
         real_backend = backend == ModelBackend.TRANSFORMERS and bool(models_used)
         real_scene = (
-            s_gen < context.settings.tau_medio and not scene_is_static_generated
+            s_gen < context.settings.tau_gen_alto and not scene_is_static_generated
             if real_backend and s_gen is not None
             else None
         )
@@ -243,8 +255,8 @@ class VisionAgent(BaseAgent):
             notes.append("Componentes heurísticos: " + ", ".join(sorted(set(heuristic_parts))) + ".")
         if real_scene is not None:
             notes.append(
-                "real_scene se deriva de S_gen < TAU_MEDIO: indica ausencia de "
-                "evidencia de generacion, no prueba de autenticidad."
+                "real_scene indica ausencia de evidencia fuerte de generacion "
+                "(S_gen < TAU_GEN_ALTO), no prueba de autenticidad."
             )
         if man_samples:
             notes.append(
@@ -264,6 +276,9 @@ class VisionAgent(BaseAgent):
         if gen_scores:
             gen_model_name = ", ".join(name for name, _ in gen_scores)
 
+        # Registrar timestamps reales de los fotogramas procesados
+        frame_timestamps = [artifact.timestamp for artifact, _ in loaded]
+
         return (
             VisionEvidence(
                 s_man=round(clamp(s_man), 4) if s_man is not None else None,
@@ -276,6 +291,7 @@ class VisionAgent(BaseAgent):
                 model_manip=manip_model_name,
                 model_gen=gen_model_name,
                 frames_analyzed=len(loaded),
+                frame_timestamps=frame_timestamps,
                 notes=notes,
             ),
             status,

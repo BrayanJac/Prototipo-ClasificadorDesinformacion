@@ -183,8 +183,9 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             RuleId.R1A,
             Hybridization.AUGMENTED,
             (
-                f"R1a: S_aud={_fmt(s_aud)} ≥ TAU_ALTO sobre una base real de cámara "
-                f"(S_man={_fmt(s_man)}, S_gen={_fmt(s_gen)}) y sincronía labial aceptable. "
+                f"R1a: S_aud={_fmt(s_aud)} ≥ {th.tau_alto:.2f} sobre una base real de cámara "
+                f"(S_man={_fmt(s_man)} < {th.tau_man_medio:.2f}, S_gen={_fmt(s_gen)} < {th.tau_medio:.2f}) "
+                f"y sincronía labial aceptable (lip_sync={_fmt(signals.lip_sync_score)} ≥ {th.lip_sync_threshold:.2f}). "
                 "Voz sintetizada sobre escena real."
             ),
             confidence,
@@ -205,8 +206,8 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             RuleId.R1B,
             Hybridization.SYNTHETIC,
             (
-                f"R1b: S_aud={_fmt(s_aud)} ≥ TAU_ALTO sin base real de cámara "
-                f"(real_scene={signals.real_scene}, S_gen={_fmt(s_gen)}, "
+                f"R1b: S_aud={_fmt(s_aud)} ≥ {th.tau_alto:.2f} sin base real de cámara "
+                f"(real_scene={signals.real_scene}, S_gen={_fmt(s_gen)} ≥ {th.tau_medio:.2f}, "
                 f"face_coverage={_fmt(signals.face_coverage)}). "
                 "Voz sintética sobre imagen generada o escena no real."
             ),
@@ -224,8 +225,8 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             RuleId.R2,
             Hybridization.SYNTHETIC,
             (
-                f"R2: S_gen={_fmt(s_gen)} ≥ TAU_ALTO y S_man={_fmt(s_man)} "
-                "< TAU_ALTO. Generación visual sintética global."
+                f"R2: S_gen={_fmt(s_gen)} ≥ {th.tau_gen_alto:.2f} y S_man={_fmt(s_man)} "
+                f"< {th.tau_man_alto:.2f}. Generación visual sintética global."
             ),
             confidence,
             ["synthetic_visual", "global_generation"],
@@ -244,7 +245,7 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             RuleId.R3,
             Hybridization.SYNTHETIC,
             (
-                f"R3: S_gen={_fmt(s_gen)} y S_man={_fmt(s_man)} ≥ TAU_ALTO. "
+                f"R3: S_gen={_fmt(s_gen)} ≥ {th.tau_gen_alto:.2f} y S_man={_fmt(s_man)} ≥ {th.tau_man_alto:.2f}. "
                 "Generación global con manipulación facial localizada; "
                 "'augmented' queda como candidato secundario."
             ),
@@ -263,8 +264,9 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             RuleId.R4,
             Hybridization.AUGMENTED,
             (
-                f"R4: S_man={_fmt(s_man)} ≥ TAU_ALTO y S_gen={_fmt(s_gen)} < TAU_MEDIO, "
-                "sin voz sintética alta. Manipulación facial localizada sobre base real."
+                f"R4: S_man={_fmt(s_man)} ≥ {th.tau_man_alto:.2f} y S_gen={_fmt(s_gen)} < {th.tau_medio:.2f}, "
+                "sin voz sintética alta (S_aud={_fmt(s_aud)} < {th.tau_alto:.2f}). "
+                "Manipulación facial localizada sobre base real."
             ),
             confidence,
             ["facial_manipulation", "localized_edit"],
@@ -285,8 +287,8 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             RuleId.R5,
             Hybridization.AUGMENTED,
             (
-                f"R5: S_aud={_fmt(s_aud)} ≥ TAU_ALTO sobre base real, con "
-                f"S_man={_fmt(s_man)} / lip_sync={_fmt(signals.lip_sync_score)}. "
+                f"R5: S_aud={_fmt(s_aud)} ≥ {th.tau_alto:.2f} sobre base real, con "
+                f"S_man={_fmt(s_man)} / lip_sync={_fmt(signals.lip_sync_score)} < {th.lip_sync_threshold:.2f}. "
                 "Voz sintética más edición visual."
             ),
             confidence,
@@ -312,9 +314,10 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
             RuleId.R6,
             Hybridization.ORGANIC,
             (
-                f"R6: S_aud={_fmt(s_aud)}, S_gen={_fmt(s_gen)} y S_man={_fmt(s_man)} "
-                f"< TAU_MEDIO con cobertura suficiente (rostro y audio) y base real "
-                "validada por un detector forense. Sin señales de hibridación."
+                f"R6: S_aud={_fmt(s_aud)} < {th.tau_medio:.2f}, S_gen={_fmt(s_gen)} < {th.tau_medio:.2f} "
+                f"y S_man={_fmt(s_man)} < {th.tau_man_medio:.2f} con cobertura suficiente "
+                f"(rostro y audio) y base real validada por un detector forense. "
+                "Sin señales de hibridación."
             ),
             confidence,
             ["organic_av", "full_coverage"],
@@ -329,7 +332,7 @@ def evaluate_rules(signals: RuleSignals, thresholds: RuleThresholds | None = Non
     if not coverage:
         reasons.append("cobertura insuficiente")
     if derived["gray_zone"]:
-        reasons.append("señales en zona gris [TAU_MEDIO, TAU_ALTO)")
+        reasons.append(f"señales en zona gris [{th.tau_medio:.2f}, {th.tau_alto:.2f})")
     if not reasons:
         reasons.append("combinación de señales no cubierta por una regla concluyente")
     return _decision(
