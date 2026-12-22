@@ -5,17 +5,193 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Plataforma para revisar videos y detectar señales de manipulación o desinformación."
+      content="Revisa videos para detectar señales de manipulación y desinformación."
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="icon" type="image/png" href="./src/assets/LogoDesinfo.png" />
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <script id="tailwind-config">
+      /** @type {import('tailwindcss').Config} */
+      globalThis.tailwind = globalThis.tailwind || {};
+      globalThis.tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              success: "#146C43",
+              "on-success": "#FFFFFF",
+              "success-container": "#D1F2E1",
+              "on-success-container": "#0B462B",
+              warning: "#8F4F00",
+              "on-warning": "#FFFFFF",
+              "warning-container": "#FFEDD5",
+              "on-warning-container": "#663600",
+              "light-primary": "#003441",
+              "light-on-primary": "#FFFFFF",
+              "light-primary-container": "#0F4C5C",
+              "light-on-primary-container": "#DCF5FF",
+              "light-secondary": "#904D00",
+              "light-on-secondary": "#FFFFFF",
+              "light-secondary-container": "#FFDCC3",
+              "light-on-secondary-container": "#4D2600",
+              "light-tertiary": "#482700",
+              "light-on-tertiary": "#FFFFFF",
+              "light-tertiary-container": "#FFDCBE",
+              "light-on-tertiary-container": "#492901",
+              "light-error": "#BA1A1A",
+              "light-on-error": "#FFFFFF",
+              "light-error-container": "#FFDAD6",
+              "light-on-error-container": "#93000A",
+              "light-background": "#FBF9F6",
+              "light-on-background": "#1B1C1A",
+              "light-surface": "#FBF9F6",
+              "light-surface-dim": "#DBDAD7",
+              "light-surface-bright": "#FBF9F6",
+              "light-surface-container-lowest": "#FFFFFF",
+              "light-surface-container-low": "#F5F3F0",
+              "light-surface-container": "#EFEEEB",
+              "light-surface-container-high": "#EAE8E5",
+              "light-surface-container-highest": "#E4E2DF",
+              "light-on-surface": "#1B1C1A",
+              "light-surface-variant": "#DCE4E7",
+              "light-on-surface-variant": "#40484B",
+              "light-outline": "#70787C",
+              "light-outline-variant": "#C0C8CB",
+              "light-inverse-surface": "#30312F",
+              "light-inverse-on-surface": "#F2F0ED",
+              "light-inverse-primary": "#9ACEE1",
+            },
+            borderRadius: {
+              sm: "4px",
+              DEFAULT: "6px",
+              md: "8px",
+              lg: "12px",
+              full: "9999px",
+            },
+            spacing: {
+              "gutter-xs": "4px",
+              "gutter-sm": "8px",
+              "gutter-md": "12px",
+              "gutter-lg": "16px",
+              "gutter-xl": "24px",
+              section: "32px",
+              "page-margin": "24px",
+            },
+            fontFamily: {
+              display: ['"Crimson Pro"', "sans-serif"],
+              headline: ['"Crimson Pro"', "sans-serif"],
+              body: ['"Commissioner"', "sans-serif"],
+              label: ['"Commissioner"', "sans-serif"],
+              mono: ['"Spline Sans Mono"', "monospace"],
+            },
+            fontSize: {
+              "display-md": [
+                "38px",
+                {
+                  lineHeight: "42px",
+                  letterSpacing: "-0.5px",
+                  fontWeight: "700",
+                },
+              ],
+              "headline-lg": [
+                "26px",
+                {
+                  lineHeight: "32px",
+                  letterSpacing: "-0.3px",
+                  fontWeight: "700",
+                },
+              ],
+              "headline-md": [
+                "20px",
+                {
+                  lineHeight: "26px",
+                  letterSpacing: "-0.15px",
+                  fontWeight: "600",
+                },
+              ],
+              "headline-sm": [
+                "17px",
+                { lineHeight: "22px", letterSpacing: "0px", fontWeight: "600" },
+              ],
+              "body-lg": [
+                "15px",
+                { lineHeight: "22px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+              "body-md": [
+                "14px",
+                { lineHeight: "20px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+              "body-sm": [
+                "12px",
+                {
+                  lineHeight: "18px",
+                  letterSpacing: "0.1px",
+                  fontWeight: "400",
+                },
+              ],
+              "label-lg": [
+                "13px",
+                {
+                  lineHeight: "18px",
+                  letterSpacing: "0.1px",
+                  fontWeight: "600",
+                },
+              ],
+              "label-md": [
+                "12px",
+                {
+                  lineHeight: "16px",
+                  letterSpacing: "0.3px",
+                  fontWeight: "600",
+                },
+              ],
+              "label-sm": [
+                "12px",
+                {
+                  lineHeight: "14px",
+                  letterSpacing: "0.5px",
+                  fontWeight: "600",
+                },
+              ],
+              "mono-md": [
+                "13px",
+                { lineHeight: "18px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+              "mono-sm": [
+                "12px",
+                { lineHeight: "16px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+            },
+            transitionDuration: {
+              "state-change": "120ms",
+              "tab-switch": "180ms",
+            },
+            transitionTimingFunction: {
+              "state-change": "ease-out",
+              "tab-switch": "cubic-bezier(0.2, 0, 0, 1)",
+            },
+          },
+        },
+      };
+    </script>
     <link
-      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Crimson+Pro:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <title>Revisor de videos</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block"
+      rel="stylesheet"
+    />
+    <title>DesinfoMatrix</title>
   </head>
-  <body>
+  <body class="bg-light-surface text-light-on-surface font-body">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

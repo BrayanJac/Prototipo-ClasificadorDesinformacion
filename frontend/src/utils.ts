@@ -1,4 +1,5 @@
 import type { Hybridization, RequestedMode } from "./types";
+import { humanizeText } from "./utils/labels";
 
 export const RULES = ["R0", "R1a", "R1b", "R2", "R3", "R4", "R5", "R6", "R7"];
 
@@ -109,4 +110,8 @@ export function sanitizeNote(text: string): string {
     const base = m.replaceAll("\\", "/").split("/").pop();
     return base || "modelo local";
   });
+}
+
+export function readableNote(text: string): string {
+  return humanizeText(sanitizeNote(text));
 }

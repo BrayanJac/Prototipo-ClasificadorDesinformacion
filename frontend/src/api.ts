@@ -38,11 +38,22 @@ export const api = {
 
   videos: () => request<VideoItem[]>("/api/videos"),
 
-  dossiers: (limit = 50) =>
-    request<DossierSummary[]>(`/api/dossiers?limit=${limit}`),
+  dossiers: (limit = 50, sha256?: string, offset = 0) => {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    if (sha256) params.set("sha256", sha256);
+    return request<DossierSummary[]>(`/api/dossiers?${params.toString()}`);
+  },
 
   dossier: (id: string) =>
     request<Dossier>(`/api/dossiers/${encodeURIComponent(id)}`),
+
+  deleteDossier: (id: string) =>
+    request<{ message: string }>(`/api/dossiers/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 
   analyzeFile: (file: File, mode: RequestedMode) => {
     const body = new FormData();
@@ -60,4 +71,7 @@ export const api = {
 
   downloadUrl: (id: string) =>
     `${API_BASE}/api/dossiers/${encodeURIComponent(id)}/download`,
+
+  videoUrl: (id: string) =>
+    `${API_BASE}/api/dossiers/${encodeURIComponent(id)}/video`,
 };
